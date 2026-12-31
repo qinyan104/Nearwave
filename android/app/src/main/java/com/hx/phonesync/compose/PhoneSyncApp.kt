@@ -1,0 +1,473 @@
+package com.hx.phonesync.compose
+
+import android.app.Activity
+import android.graphics.Bitmap
+import android.os.Build
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.hx.phonesync.sync.PcDrive
+import com.hx.phonesync.sync.PcFsEntry
+import com.hx.phonesync.sync.RemoteClipboardEntry
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
+import java.io.File
+
+data class TransferProgressState(
+    val title: String,
+    val fileName: String,
+    val progress: Float,
+    val indeterminate: Boolean,
+    val detail: String
+)
+
+enum class AppTab(val label: String, val topTitle: String) {
+    HOME("概览", "咫尺"),
+    CLIPBOARD("剪贴板", "剪贴板"),
+    FILES("文件", "电脑文件"),
+    SETTINGS("设置", "设置")
+}
+
+enum class SettingsSubPage(val topTitle: String) {
+    NONE(""),
+    THEME("主题设置"),
+    ABOUT("关于")
+}
+
+@Composable
+internal fun MiuixIconBadge(
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Int = 34
+) {
+    Box(
+        modifier = modifier
+            .size(size.dp)
+            .squircleClip((size * 0.28f).dp)
+            .background(tint.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size((size * 0.56f).dp)
+        )
+    }
+}
+
+/**
+ * Outer shell modeled directly after tiann/KernelSU:
+ * Each tab owns its own Scaffold + MiuixScrollBehavior + GlassTopAppBar + layerBackdrop.
+ * Bottom bar sits cleanly as an overlay at the bottom edge.
+ */
+@Composable
+fun PhoneSyncApp(
+    selectedTab: AppTab,
+    onSelectTab: (AppTab) -> Unit,
+    settingsSubPage: SettingsSubPage,
+    onSetSettingsSubPage: (SettingsSubPage) -> Unit,
+    colorMode: Int,
+    onColorModeChange: (Int) -> Unit,
+    enableMonet: Boolean,
+    onEnableMonetChange: (Boolean) -> Unit,
+    enableBlur: Boolean,
+    onEnableBlurChange: (Boolean) -> Unit,
+    floatingNavBar: Boolean,
+    onFloatingNavBarChange: (Boolean) -> Unit,
+    online: Boolean,
+    pcIp: String,
+    statusText: String,
+    cacheCount: Int,
+    xposedEnabled: Boolean,
+    deviceId: String,
+    fingerprint: String,
+    clipItems: List<RemoteClipboardEntry>,
+    clipQuery: String,
+    onClipQueryChange: (String) -> Unit,
+    clipFilter: String,
+    onClipFilterChange: (String) -> Unit,
+    clipRefreshing: Boolean,
+    onClipRefresh: () -> Unit,
+    thumbDir: File,
+    loadThumbBytes: (Long, File, (Bitmap?) -> Unit) -> Unit,
+    currentPath: String,
+    drives: List<PcDrive>,
+    fsEntries: List<PcFsEntry>,
+    fsError: String?,
+    fsRefreshing: Boolean,
+    transferProgress: TransferProgressState?,
+    showPairDialog: Boolean,
+    onDismissPairDialog: () -> Unit,
+    onPushNow: () -> Unit,
+    onDiscoverReconnect: () -> Unit,
+    onBatchSync: () -> Unit,
+    onPair: (String, String, (() -> Unit)?) -> Unit,
+    onSaveIpAndReconnect: (String) -> Unit,
+    onClipTap: (RemoteClipboardEntry) -> Unit,
+    onClipDownload: (RemoteClipboardEntry) -> Unit,
+    onClipCopy: (RemoteClipboardEntry) -> Unit,
+    onClipPin: (RemoteClipboardEntry) -> Unit,
+    onClipDelete: (RemoteClipboardEntry) -> Unit,
+    onFsNavigate: (String) -> Unit,
+    onFsGoUp: () -> Unit,
+    onFsRefresh: () -> Unit,
+    onFsDownload: (PcFsEntry) -> Unit,
+    onFsUploadClick: () -> Unit,
+    onFsMkdir: (String) -> Unit,
+    onToggleXposed: (Boolean) -> Unit,
+    onEditPcIp: () -> Unit,
+    onRequestPermissions: () -> Unit,
+    onWidgetHint: () -> Unit
+) {
+    var showMkdir by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+
+    val systemDark = isSystemInDarkTheme()
+    val isDark = when (colorMode) {
+        1 -> false
+        2 -> true
+        else -> systemDark
+    }
+    val useMonet = enableMonet && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val schemeMode = when {
+        useMonet && colorMode == 1 -> ColorSchemeMode.MonetLight
+        useMonet && colorMode == 2 -> ColorSchemeMode.MonetDark
+        useMonet -> ColorSchemeMode.MonetSystem
+        colorMode == 1 -> ColorSchemeMode.Light
+        colorMode == 2 -> ColorSchemeMode.Dark
+        else -> ColorSchemeMode.System
+    }
+
+    val monetSeed = if (useMonet) {
+        val accentRes = if (isDark) android.R.color.system_accent1_300 else android.R.color.system_accent1_600
+        Color(ContextCompat.getColor(context, accentRes))
+    } else null
+    val themeController = remember(schemeMode, isDark, monetSeed) {
+        ThemeController(
+            colorSchemeMode = schemeMode,
+            keyColor = monetSeed,
+            isDark = isDark
+        )
+    }
+
+    val inSubPage = selectedTab == AppTab.SETTINGS && settingsSubPage != SettingsSubPage.NONE
+    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomInnerPadding = navInset + if (floatingNavBar) 88.dp else 72.dp
+
+    val navItems = listOf(
+        AppTab.HOME to Icons.Rounded.Dashboard,
+        AppTab.CLIPBOARD to Icons.Rounded.ContentPaste,
+        AppTab.FILES to Icons.Rounded.Folder,
+        AppTab.SETTINGS to Icons.Rounded.Settings
+    )
+
+    MiuixTheme(controller = themeController) {
+        LaunchedEffect(isDark) {
+            val window = (context as? Activity)?.window ?: return@LaunchedEffect
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !isDark
+                isAppearanceLightNavigationBars = !isDark
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            val routeKey = if (inSubPage) "SUB_${settingsSubPage.name}" else selectedTab.name
+            Crossfade(
+                targetState = routeKey,
+                animationSpec = tween(180),
+                label = "miuix_route_fade"
+            ) { key ->
+                when (key) {
+                    "SUB_THEME" -> ThemeSettingsScreen(
+                        colorMode = colorMode,
+                        onColorModeChange = onColorModeChange,
+                        enableMonet = enableMonet,
+                        onEnableMonetChange = onEnableMonetChange,
+                        enableBlur = enableBlur,
+                        onEnableBlurChange = onEnableBlurChange,
+                        floatingNavBar = floatingNavBar,
+                        onFloatingNavBarChange = onFloatingNavBarChange,
+                        onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
+                    )
+                    "SUB_ABOUT" -> AboutScreen(
+                        enableBlur = enableBlur,
+                        deviceId = deviceId,
+                        fingerprint = fingerprint,
+                        onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
+                    )
+                    AppTab.HOME.name -> HomeScreen(
+                        enableBlur = enableBlur,
+                        bottomInnerPadding = bottomInnerPadding,
+                        online = online,
+                        pcIp = pcIp,
+                        statusText = statusText,
+                        cacheCount = cacheCount,
+                        xposedEnabled = xposedEnabled,
+                        onPushNow = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onPushNow()
+                        },
+                        onDiscoverReconnect = onDiscoverReconnect,
+                        onBatchSync = onBatchSync,
+                        onPair = { ip, code -> onPair(ip, code, null) },
+                        onOpenFiles = { onSelectTab(AppTab.FILES) },
+                        onOpenSettings = { onSelectTab(AppTab.SETTINGS) }
+                    )
+                    AppTab.CLIPBOARD.name -> ClipboardScreen(
+                        enableBlur = enableBlur,
+                        bottomInnerPadding = bottomInnerPadding,
+                        items = clipItems,
+                        online = online,
+                        query = clipQuery,
+                        onQueryChange = onClipQueryChange,
+                        filter = clipFilter,
+                        onFilterChange = onClipFilterChange,
+                        isRefreshing = clipRefreshing,
+                        onRefresh = onClipRefresh,
+                        loadThumbBytes = loadThumbBytes,
+                        thumbDir = thumbDir,
+                        onItemTap = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClipTap(it)
+                        },
+                        onDownload = onClipDownload,
+                        onCopy = onClipCopy,
+                        onTogglePin = onClipPin,
+                        onDelete = onClipDelete
+                    )
+                    AppTab.FILES.name -> FilesScreen(
+                        enableBlur = enableBlur,
+                        bottomInnerPadding = bottomInnerPadding,
+                        online = online,
+                        currentPath = currentPath,
+                        drives = drives,
+                        entries = fsEntries,
+                        errorText = fsError,
+                        isRefreshing = fsRefreshing,
+                        onNavigate = onFsNavigate,
+                        onGoUp = onFsGoUp,
+                        onRefresh = onFsRefresh,
+                        onDownload = onFsDownload,
+                        onUploadClick = onFsUploadClick,
+                        onMkdirClick = { showMkdir = true }
+                    )
+                    else -> SettingsScreen(
+                        enableBlur = enableBlur,
+                        bottomInnerPadding = bottomInnerPadding,
+                        pcIp = pcIp,
+                        xposedEnabled = xposedEnabled,
+                        onToggleXposed = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleXposed(it)
+                        },
+                        colorMode = colorMode,
+                        onEditPcIp = onEditPcIp,
+                        onRequestPermissions = onRequestPermissions,
+                        onOpenThemeSettings = { onSetSettingsSubPage(SettingsSubPage.THEME) },
+                        onOpenAbout = { onSetSettingsSubPage(SettingsSubPage.ABOUT) },
+                        onWidgetHint = onWidgetHint
+                    )
+                }
+            }
+
+            if (!inSubPage) {
+                Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                    if (floatingNavBar) {
+                        FloatingNavigationBar {
+                            navItems.forEach { (tab, icon) ->
+                                FloatingNavigationBarItem(
+                                    selected = selectedTab == tab,
+                                    onClick = {
+                                        if (selectedTab != tab) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectTab(tab)
+                                        }
+                                    },
+                                    icon = icon,
+                                    label = tab.label
+                                )
+                            }
+                        }
+                    } else {
+                        NavigationBar {
+                            navItems.forEach { (tab, icon) ->
+                                NavigationBarItem(
+                                    selected = selectedTab == tab,
+                                    onClick = {
+                                        if (selectedTab != tab) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectTab(tab)
+                                        }
+                                    },
+                                    icon = icon,
+                                    label = tab.label
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Transfer Progress Dialog
+        transferProgress?.let { tp ->
+            OverlayDialog(
+                show = true,
+                title = tp.title,
+                onDismissRequest = {}
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(tp.fileName, fontSize = 14.sp, maxLines = 1, color = MiuixTheme.colorScheme.onSurface)
+                    if (tp.indeterminate) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(
+                            progress = tp.progress.coerceIn(0f, 1f),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text(tp.detail, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+            }
+        }
+
+        // New Folder Dialog
+        var folderName by remember { mutableStateOf("") }
+        OverlayDialog(
+            show = showMkdir,
+            title = "新建文件夹",
+            onDismissRequest = { showMkdir = false }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    value = folderName,
+                    onValueChange = { folderName = it },
+                    label = "文件夹名称",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(
+                        text = "取消",
+                        onClick = { showMkdir = false },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "创建",
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        onClick = {
+                            val trimmed = folderName.trim()
+                            folderName = ""
+                            showMkdir = false
+                            if (trimmed.isNotEmpty()) onFsMkdir(trimmed)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // Pair / Reconnect Dialog
+        var ipInput by remember(pcIp, showPairDialog) { mutableStateOf(pcIp) }
+        var codeInput by remember(showPairDialog) { mutableStateOf("") }
+        OverlayDialog(
+            show = showPairDialog,
+            title = "电脑 IP 与重新配对",
+            summary = "仅填写 IP 可直接重连；填写 6 位配对码可重新建立双向信任",
+            onDismissRequest = onDismissPairDialog
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    value = ipInput,
+                    onValueChange = { ipInput = it },
+                    label = "电脑 IP（如 192.168.43.100）",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextField(
+                    value = codeInput,
+                    onValueChange = { codeInput = it.take(6) },
+                    label = "6 位一次性配对码（可选）",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(
+                        text = "取消",
+                        onClick = onDismissPairDialog,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = if (codeInput.trim().length == 6) "配对并连接" else "保存并重连",
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        onClick = {
+                            val ip = ipInput.trim()
+                            val code = codeInput.trim()
+                            if (code.length == 6) {
+                                onPair(ip, code, onDismissPairDialog)
+                            } else {
+                                onSaveIpAndReconnect(ip)
+                                onDismissPairDialog()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}

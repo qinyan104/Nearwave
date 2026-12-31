@@ -1,0 +1,419 @@
+package com.hx.phonesync.media
+
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import com.hx.phonesync.protocol.ProtocolConstants
+import com.hx.phonesync.security.DeviceIdentityManager
+import com.hx.phonesync.security.LocalIdentity
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.net.URLDecoder
+import java.util.concurrent.Executors
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
+
+/**
+ * Embedded mTLS 1.3 file server on port 48191.
+ *
+ * - /api/v1/files/ : MediaStore hot-photo API (kept for Z:\最近拍摄\)
+ * - /api/v1/fs/    : Full /sdcard/ directory tree API (for Z:\手机存储\) with 256KB buffered Range streaming
+ */
+class PhoneFileServer(
+    private val context: Context,
+    private val identityManager: DeviceIdentityManager,
+    private val localIdentity: LocalIdentity
+) {
+    private val executor = Executors.newCachedThreadPool()
+    @Volatile
+    private var running = false
+    private var serverSocket: SSLServerSocket? = null
+    private val storageRoot: File by lazy { Environment.getExternalStorageDirectory().canonicalFile }
+    private val bufSize = 256 * 1024
+
+    fun isRunning(): Boolean = running
+
+    fun start() {
+        val pcCert = identityManager.loadTrustedPcCert() ?: return
+        val (ctx, _) = identityManager.buildPinnedSSLContext(localIdentity, pcCert)
+        val ss = ctx.serverSocketFactory.createServerSocket(ProtocolConstants.FILE_PORT) as SSLServerSocket
+        ss.needClientAuth = true
+        serverSocket = ss
+        running = true
+
+        executor.execute {
+            while (running) {
+                val sock = runCatching { ss.accept() as SSLSocket }.getOrNull() ?: break
+                executor.execute { handleSocket(sock) }
+            }
+        }
+    }
+
+    fun stop() {
+        running = false
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+    }
+
+    private fun handleSocket(sock: SSLSocket) {
+        // Clients (Explorer / rclone / video players) routinely abort Range reads on seek/preview;
+        // never let a normal client disconnect crash the whole app process.
+        runCatching {
+            sock.soTimeout = 30_000
+            sock.use {
+                val ins = BufferedInputStream(it.inputStream, bufSize)
+                val out = BufferedOutputStream(it.outputStream, bufSize)
+
+                while (running) {
+                    val requestLine = readAsciiLine(ins) ?: break
+                    val parts = requestLine.split(" ")
+                    if (parts.size < 2) break
+                    val method = parts[0].uppercase()
+                    val target = parts[1]
+
+                    var rangeHeader: String? = null
+                    var contentLength = 0L
+                    var connectionHeader = ""
+                    while (true) {
+                        val line = readAsciiLine(ins) ?: return
+                        if (line.isEmpty()) break
+                        when {
+                            line.startsWith("Range:", ignoreCase = true) ->
+                                rangeHeader = line.substringAfter(":").trim()
+                            line.startsWith("Content-Length:", ignoreCase = true) ->
+                                contentLength = line.substringAfter(":").trim().toLongOrNull() ?: 0L
+                            line.startsWith("Connection:", ignoreCase = true) ->
+                                connectionHeader = line.substringAfter(":").trim().lowercase()
+                        }
+                    }
+
+                    val keepAlive = connectionHeader != "close"
+                    val pathOnly = target.substringBefore("?")
+                    val query = target.substringAfter("?", "")
+                    val relPath = getQueryParam(query, "path")
+
+                    when {
+                        // Full storage API (Z:\手机存储\)
+                        pathOnly == "/api/v1/control/pc-hello" && method == "POST" -> handlePcHello(out, getQueryParam(query, "ip"), keepAlive)
+                        pathOnly == "/api/v1/fs/list" -> handleFsList(out, relPath, keepAlive)
+                        pathOnly == "/api/v1/fs/stat" -> handleFsStat(out, relPath, keepAlive)
+                        pathOnly == "/api/v1/fs/file" && method == "GET" -> handleFsGet(out, relPath, rangeHeader, keepAlive)
+                        pathOnly == "/api/v1/fs/file" && method == "PUT" -> handleFsPut(ins, out, relPath, contentLength, keepAlive)
+                        pathOnly == "/api/v1/fs/file" && method == "DELETE" -> handleFsDelete(out, relPath, keepAlive)
+                        pathOnly == "/api/v1/fs/mkdir" && method == "POST" -> handleFsMkdir(out, relPath, keepAlive)
+
+                        // Legacy hot-photo API (Z:\最近拍摄\)
+                        pathOnly == "/api/v1/files/list" -> handleLegacyList(out, keepAlive)
+                        pathOnly == "/api/v1/files/blob" -> handleLegacyBlob(out, relPath, rangeHeader, keepAlive)
+                        else -> sendText(out, "404 Not Found", "not found", keepAlive)
+                    }
+
+                    if (!keepAlive) break
+                }
+            }
+        }
+    }
+
+    private fun resolveSafeFile(relPath: String): File? {
+        val cleaned = relPath.replace('\\', '/').trimStart('/')
+        val target = File(storageRoot, cleaned).canonicalFile
+        val rootPath = storageRoot.path
+        if (target.path != rootPath && !target.path.startsWith(rootPath + File.separator)) {
+            return null // block path traversal
+        }
+        return target
+    }
+
+    private fun handlePcHello(out: OutputStream, pcIp: String, keepAlive: Boolean) {
+        val ip = pcIp.trim()
+        if (ip.isEmpty()) {
+            sendText(out, "400 Bad Request", "missing ip", keepAlive)
+            return
+        }
+        val prefs = context.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
+        val oldIp = prefs.getString("pc_ip", "").orEmpty()
+        if (ip != oldIp) {
+            prefs.edit().putString("pc_ip", ip).apply()
+        }
+        if (!com.hx.phonesync.PhoneSyncService.isOnline || ip != oldIp) {
+            val svc = android.content.Intent(context, com.hx.phonesync.PhoneSyncService::class.java).apply {
+                action = com.hx.phonesync.PhoneSyncService.ACTION_START
+                putExtra(com.hx.phonesync.PhoneSyncService.EXTRA_PC_IP, ip)
+            }
+            runCatching { androidx.core.content.ContextCompat.startForegroundService(context, svc) }
+        }
+        sendJson(out, """{"ok":true,"pc_ip":"$ip"}""", keepAlive)
+    }
+
+    private fun handleFsList(out: OutputStream, relPath: String, keepAlive: Boolean) {
+        val dir = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        if (!dir.exists() || !dir.isDirectory) {
+            return sendText(out, "404 Not Found", "dir not found", keepAlive)
+        }
+        val arr = JSONArray()
+        val children = dir.listFiles() ?: emptyArray()
+        children
+            .filterNot { it.name.startsWith(".") }
+            .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+            .forEach { f ->
+                arr.put(JSONObject().apply {
+                    put("name", f.name)
+                    put("is_dir", f.isDirectory)
+                    put("size", if (f.isDirectory) 0L else f.length())
+                    put("mod_ms", f.lastModified())
+                })
+            }
+        sendJson(out, arr.toString(), keepAlive)
+    }
+
+    private fun handleFsStat(out: OutputStream, relPath: String, keepAlive: Boolean) {
+        val f = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        if (!f.exists()) {
+            return sendText(out, "404 Not Found", "not found", keepAlive)
+        }
+        val obj = JSONObject().apply {
+            put("name", if (f.path == storageRoot.path) "手机存储" else f.name)
+            put("is_dir", f.isDirectory)
+            put("size", if (f.isDirectory) 0L else f.length())
+            put("mod_ms", f.lastModified())
+        }
+        sendJson(out, obj.toString(), keepAlive)
+    }
+
+    private fun handleFsGet(out: OutputStream, relPath: String, rangeHeader: String?, keepAlive: Boolean) {
+        val f = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        if (!f.exists() || !f.isFile) {
+            return sendText(out, "404 Not Found", "file not found", keepAlive)
+        }
+        val fileSize = f.length()
+        var start = 0L
+        var end = (fileSize - 1).coerceAtLeast(0L)
+        var isPartial = false
+        if (fileSize > 0 && rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            val spec = rangeHeader.removePrefix("bytes=").split("-")
+            start = spec.getOrNull(0)?.toLongOrNull() ?: 0L
+            end = spec.getOrNull(1)?.toLongOrNull() ?: (fileSize - 1)
+            if (start < 0) start = 0
+            if (end >= fileSize) end = fileSize - 1
+            if (start > end) return sendText(out, "416 Range Not Satisfiable", "bad range", keepAlive)
+            isPartial = true
+        }
+        val length = if (fileSize == 0L) 0L else (end - start + 1)
+
+        val status = if (isPartial) "206 Partial Content" else "200 OK"
+        val connValue = if (keepAlive) "keep-alive" else "close"
+        val headers = buildString {
+            append("HTTP/1.1 $status\r\n")
+            append("Content-Type: application/octet-stream\r\n")
+            append("Accept-Ranges: bytes\r\n")
+            if (isPartial) append("Content-Range: bytes $start-$end/$fileSize\r\n")
+            append("Content-Length: $length\r\n")
+            append("Connection: $connValue\r\n\r\n")
+        }
+        out.write(headers.toByteArray(Charsets.UTF_8))
+
+        if (length > 0) {
+            val buf = ByteArray(bufSize)
+            if (isPartial && start > 0) {
+                RandomAccessFile(f, "r").use { raf ->
+                    raf.seek(start)
+                    var rem = length
+                    while (rem > 0) {
+                        val n = raf.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        rem -= n
+                    }
+                }
+            } else {
+                FileInputStream(f).use { fis ->
+                    var rem = length
+                    while (rem > 0) {
+                        val n = fis.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        rem -= n
+                    }
+                }
+            }
+        }
+        out.flush()
+    }
+
+    private fun handleFsPut(ins: BufferedInputStream, out: OutputStream, relPath: String, contentLength: Long, keepAlive: Boolean) {
+        val f = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        f.parentFile?.mkdirs()
+        val buf = ByteArray(bufSize)
+        FileOutputStream(f).use { fos ->
+            var rem = contentLength
+            while (rem > 0) {
+                val n = ins.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
+                if (n <= 0) break
+                fos.write(buf, 0, n)
+                rem -= n
+            }
+        }
+        sendJson(out, """{"ok":true,"size":${f.length()}}""", keepAlive)
+    }
+
+    private fun handleFsMkdir(out: OutputStream, relPath: String, keepAlive: Boolean) {
+        val f = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        if (f.exists() && f.isDirectory) {
+            sendJson(out, """{"ok":true}""", keepAlive)
+            return
+        }
+        if (f.mkdirs()) {
+            sendJson(out, """{"ok":true}""", keepAlive)
+        } else {
+            sendText(out, "500 Internal Server Error", "mkdir failed", keepAlive)
+        }
+    }
+
+    private fun handleFsDelete(out: OutputStream, relPath: String, keepAlive: Boolean) {
+        // Remote delete is intentionally disabled (least-privilege safety policy).
+        sendText(out, "403 Forbidden", "remote delete is disabled by policy", keepAlive)
+    }
+
+    private fun handleLegacyList(out: OutputStream, keepAlive: Boolean) {
+        val arr = JSONArray()
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.RELATIVE_PATH,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.DATE_TAKEN
+        )
+        context.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            null,
+            null,
+            "${MediaStore.Images.Media.DATE_TAKEN} DESC"
+        )?.use { c ->
+            var count = 0
+            while (c.moveToNext() && count < 200) {
+                val name = c.getString(1) ?: continue
+                val relDir = c.getString(2) ?: "DCIM/"
+                arr.put(JSONObject().apply {
+                    put("media_id", c.getLong(0).toString())
+                    put("file_name", name)
+                    put("rel_path", "$relDir$name")
+                    put("size_bytes", c.getLong(3))
+                    put("taken_at_ms", c.getLong(4))
+                })
+                count++
+            }
+        }
+        sendJson(out, arr.toString(), keepAlive)
+    }
+
+    private fun handleLegacyBlob(out: OutputStream, relPath: String, rangeHeader: String?, keepAlive: Boolean) {
+        val fileName = relPath.substringAfterLast('/')
+        val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.SIZE)
+        var foundUri: Uri? = null
+        var fileSize = 0L
+
+        context.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            "${MediaStore.Images.Media.DISPLAY_NAME} = ?",
+            arrayOf(fileName),
+            "${MediaStore.Images.Media._ID} DESC"
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                val id = c.getLong(0)
+                fileSize = c.getLong(1)
+                foundUri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString())
+            }
+        }
+
+        val uri = foundUri ?: return sendText(out, "404 Not Found", "file not found", keepAlive)
+        var start = 0L
+        var end = fileSize - 1
+        var isPartial = false
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            val spec = rangeHeader.removePrefix("bytes=").split("-")
+            start = spec.getOrNull(0)?.toLongOrNull() ?: 0L
+            end = spec.getOrNull(1)?.toLongOrNull() ?: (fileSize - 1)
+            if (end >= fileSize) end = fileSize - 1
+            isPartial = true
+        }
+        val length = (end - start + 1).coerceAtLeast(0L)
+
+        context.contentResolver.openInputStream(uri)?.use { ins ->
+            if (start > 0) ins.skip(start)
+            val status = if (isPartial) "206 Partial Content" else "200 OK"
+            val connValue = if (keepAlive) "keep-alive" else "close"
+            val headers = buildString {
+                append("HTTP/1.1 $status\r\n")
+                append("Content-Type: application/octet-stream\r\n")
+                append("Accept-Ranges: bytes\r\n")
+                if (isPartial) append("Content-Range: bytes $start-$end/$fileSize\r\n")
+                append("Content-Length: $length\r\n")
+                append("Connection: $connValue\r\n\r\n")
+            }
+            out.write(headers.toByteArray(Charsets.UTF_8))
+
+            val buf = ByteArray(bufSize)
+            var remaining = length
+            while (remaining > 0) {
+                val n = ins.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                remaining -= n
+            }
+            out.flush()
+        } ?: sendText(out, "500 Internal Server Error", "cannot open stream", keepAlive)
+    }
+
+    private fun readAsciiLine(ins: BufferedInputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val b = ins.read()
+            if (b == -1) return if (sb.isEmpty()) null else sb.toString()
+            if (b == '\n'.code) {
+                if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.deleteCharAt(sb.length - 1)
+                return sb.toString()
+            }
+            sb.append(b.toChar())
+            if (sb.length > 8192) return sb.toString()
+        }
+    }
+
+    private fun getQueryParam(query: String, key: String): String {
+        if (query.isEmpty()) return ""
+        for (pair in query.split("&")) {
+            val k = pair.substringBefore("=")
+            if (k == key) {
+                return URLDecoder.decode(pair.substringAfter("=", ""), "UTF-8")
+            }
+        }
+        return ""
+    }
+
+    private fun sendJson(out: OutputStream, json: String, keepAlive: Boolean) {
+        val bytes = json.toByteArray(Charsets.UTF_8)
+        val connValue = if (keepAlive) "keep-alive" else "close"
+        val hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: $connValue\r\n\r\n"
+        out.write(hdr.toByteArray(Charsets.UTF_8))
+        out.write(bytes)
+        out.flush()
+    }
+
+    private fun sendText(out: OutputStream, status: String, text: String, keepAlive: Boolean) {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val connValue = if (keepAlive) "keep-alive" else "close"
+        val hdr = "HTTP/1.1 $status\r\nContent-Type: text/plain\r\nContent-Length: ${bytes.size}\r\nConnection: $connValue\r\n\r\n"
+        out.write(hdr.toByteArray(Charsets.UTF_8))
+        out.write(bytes)
+        out.flush()
+    }
+}

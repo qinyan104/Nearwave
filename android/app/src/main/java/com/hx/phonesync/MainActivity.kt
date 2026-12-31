@@ -1,0 +1,672 @@
+package com.hx.phonesync
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.hx.phonesync.compose.AppTab
+import com.hx.phonesync.compose.PhoneSyncApp
+import com.hx.phonesync.compose.SettingsSubPage
+import com.hx.phonesync.compose.TransferProgressState
+import com.hx.phonesync.compose.formatSize
+import com.hx.phonesync.discovery.LanDiscoveryClient
+import com.hx.phonesync.security.DeviceIdentityManager
+import com.hx.phonesync.security.LocalIdentity
+import com.hx.phonesync.sync.ClipboardEchoGuard
+import com.hx.phonesync.sync.PcDrive
+import com.hx.phonesync.sync.PcFsEntry
+import com.hx.phonesync.sync.PcRemoteClient
+import com.hx.phonesync.sync.PhoneClipboardStore
+import com.hx.phonesync.sync.PhoneSyncClient
+import com.hx.phonesync.sync.RemoteClipboardEntry
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
+
+class MainActivity : AppCompatActivity() {
+
+    private val io = Executors.newSingleThreadExecutor()
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private lateinit var identityManager: DeviceIdentityManager
+    private lateinit var localIdentity: LocalIdentity
+    private lateinit var clipStore: PhoneClipboardStore
+    private lateinit var remoteClient: PcRemoteClient
+    private val thumbDir: File by lazy { File(cacheDir, "clip_thumbs").apply { mkdirs() } }
+
+    // Reactive Compose state
+    private var selectedTab by mutableStateOf(AppTab.HOME)
+    private var settingsSubPage by mutableStateOf(SettingsSubPage.NONE)
+    private var colorMode by mutableIntStateOf(0)
+    private var enableMonet by mutableStateOf(false)
+    private var enableBlur by mutableStateOf(true)
+    private var floatingNavBar by mutableStateOf(false)
+    private var online by mutableStateOf(false)
+    private var pcIp by mutableStateOf("")
+    private var statusText by mutableStateOf("未启动")
+    private var cacheCount by mutableIntStateOf(0)
+    private var xposedEnabled by mutableStateOf(true)
+
+    private var clipItems by mutableStateOf<List<RemoteClipboardEntry>>(emptyList())
+    private var clipQuery by mutableStateOf("")
+    private var clipFilter by mutableStateOf("all")
+    private var clipRefreshing by mutableStateOf(false)
+
+    private var currentPath by mutableStateOf("")
+    private var drives by mutableStateOf<List<PcDrive>>(emptyList())
+    private var fsEntries by mutableStateOf<List<PcFsEntry>>(emptyList())
+    private var fsError by mutableStateOf<String?>(null)
+    private var fsRefreshing by mutableStateOf(false)
+    private var transferProgress by mutableStateOf<TransferProgressState?>(null)
+    private var showPairDialog by mutableStateOf(false)
+
+    private val uploadPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) uploadUriToCurrentDir(uri)
+    }
+
+    private val refreshTick = object : Runnable {
+        override fun run() {
+            syncRuntimeState()
+            if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
+            uiHandler.postDelayed(this, 2500L)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        identityManager = DeviceIdentityManager(this)
+        clipStore = PhoneClipboardStore(this)
+        localIdentity = try {
+            identityManager.ensureLocalIdentity()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "证书初始化失败: ${t.message}", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        remoteClient = PcRemoteClient(identityManager, localIdentity)
+
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+        if (prefs.getBoolean("root_mode", false)) {
+            prefs.edit().putBoolean("root_mode", false).apply()
+        }
+        pcIp = prefs.getString("pc_ip", "").orEmpty().trim()
+        xposedEnabled = prefs.getBoolean("xposed_sync_enabled", true)
+        colorMode = prefs.getInt("color_mode", 0)
+        enableMonet = prefs.getBoolean("enable_monet", false)
+        enableBlur = prefs.getBoolean("enable_blur", true)
+        floatingNavBar = prefs.getBoolean("floating_nav_bar", false)
+        syncRuntimeState()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    selectedTab == AppTab.SETTINGS && settingsSubPage != SettingsSubPage.NONE -> {
+                        settingsSubPage = SettingsSubPage.NONE
+                    }
+                    selectedTab == AppTab.FILES && currentPath.isNotEmpty() -> {
+                        goUpDir()
+                    }
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            }
+        })
+
+        setContent {
+            PhoneSyncApp(
+                selectedTab = selectedTab,
+                onSelectTab = { tab ->
+                    selectedTab = tab
+                    if (tab != AppTab.SETTINGS) settingsSubPage = SettingsSubPage.NONE
+                    if (tab == AppTab.CLIPBOARD) loadClipboard()
+                    if (tab == AppTab.FILES) loadFiles(currentPath)
+                },
+                settingsSubPage = settingsSubPage,
+                onSetSettingsSubPage = { settingsSubPage = it },
+                colorMode = colorMode,
+                onColorModeChange = { mode ->
+                    colorMode = mode
+                    prefs.edit().putInt("color_mode", mode).apply()
+                },
+                enableMonet = enableMonet,
+                onEnableMonetChange = { enabled ->
+                    enableMonet = enabled
+                    prefs.edit().putBoolean("enable_monet", enabled).apply()
+                },
+                enableBlur = enableBlur,
+                onEnableBlurChange = { enabled ->
+                    enableBlur = enabled
+                    prefs.edit().putBoolean("enable_blur", enabled).apply()
+                },
+                floatingNavBar = floatingNavBar,
+                onFloatingNavBarChange = { enabled ->
+                    floatingNavBar = enabled
+                    prefs.edit().putBoolean("floating_nav_bar", enabled).apply()
+                },
+                online = online,
+                pcIp = pcIp,
+                statusText = statusText,
+                cacheCount = cacheCount,
+                xposedEnabled = xposedEnabled,
+                deviceId = localIdentity.deviceId,
+                fingerprint = localIdentity.fingerprint,
+                clipItems = clipItems,
+                clipQuery = clipQuery,
+                onClipQueryChange = { q ->
+                    clipQuery = q
+                    loadClipboard()
+                },
+                clipFilter = clipFilter,
+                onClipFilterChange = { f ->
+                    clipFilter = f
+                    loadClipboard()
+                },
+                clipRefreshing = clipRefreshing,
+                onClipRefresh = { loadClipboard(userInitiated = true) },
+                thumbDir = thumbDir,
+                loadThumbBytes = ::loadThumb,
+                currentPath = currentPath,
+                drives = drives,
+                fsEntries = fsEntries,
+                fsError = fsError,
+                fsRefreshing = fsRefreshing,
+                transferProgress = transferProgress,
+                showPairDialog = showPairDialog,
+                onDismissPairDialog = { showPairDialog = false },
+                onPushNow = ::pushCurrentClipboard,
+                onDiscoverReconnect = ::discoverAndReconnect,
+                onBatchSync = ::batchSync,
+                onPair = ::doPair,
+                onSaveIpAndReconnect = { ip ->
+                    if (ip.isNotEmpty()) {
+                        prefs.edit().putString("pc_ip", ip).apply()
+                        pcIp = ip
+                        remoteClient.resetClient()
+                        startSyncService(ip)
+                        toast("已尝试重连 $ip")
+                    } else {
+                        toast("请填写电脑 IP")
+                    }
+                },
+                onClipTap = ::onClipTap,
+                onClipDownload = ::downloadClipMedia,
+                onClipCopy = ::copyClipText,
+                onClipPin = ::togglePinClip,
+                onClipDelete = ::deleteClip,
+                onFsNavigate = ::loadFiles,
+                onFsGoUp = ::goUpDir,
+                onFsRefresh = { loadFiles(currentPath, userInitiated = true) },
+                onFsDownload = ::downloadPcFile,
+                onFsUploadClick = {
+                    if (currentPath.isEmpty()) toast("请先进入一个磁盘目录再上传")
+                    else uploadPicker.launch("*/*")
+                },
+                onFsMkdir = ::mkdirOnPc,
+                onToggleXposed = { enabled ->
+                    xposedEnabled = enabled
+                    prefs.edit()
+                        .putBoolean("xposed_sync_enabled", enabled)
+                        .putBoolean("root_mode", false)
+                        .apply()
+                    toast(if (enabled) "已启用 LSPosed 无感同步接收" else "已暂停无感同步（无需重启）")
+                },
+                onEditPcIp = { showPairDialog = true },
+                onRequestPermissions = ::requestNeededPermissions,
+                onWidgetHint = { toast("长按手机桌面 → 添加小组件 → 搜索 PhoneSync") }
+            )
+        }
+        WidgetUpdater.updateAll(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncRuntimeState()
+        uiHandler.removeCallbacks(refreshTick)
+        uiHandler.postDelayed(refreshTick, 2500L)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        uiHandler.removeCallbacks(refreshTick)
+    }
+
+    private fun syncRuntimeState() {
+        online = PhoneSyncService.isOnline
+        statusText = PhoneSyncService.lastStatus.ifBlank { if (pcIp.isNotEmpty()) "等待连接..." else "请先配对" }
+        cacheCount = runCatching { clipStore.loadAll().size }.getOrDefault(0)
+        val saved = getSharedPreferences("phonesync", MODE_PRIVATE).getString("pc_ip", "").orEmpty().trim()
+        if (saved.isNotEmpty() && saved != pcIp) pcIp = saved
+    }
+
+    private fun loadClipboard(userInitiated: Boolean = false) {
+        val ip = pcIp
+        val q = clipQuery
+        val f = clipFilter
+        if (ip.isNotEmpty() && online) {
+            if (userInitiated) clipRefreshing = true
+            io.execute {
+                val res = remoteClient.fetchClipboard(ip, q, f, 80)
+                runOnUiThread {
+                    clipRefreshing = false
+                    res.onSuccess { list -> clipItems = list }
+                        .onFailure { clipItems = localFallbackClips(q, f) }
+                }
+            }
+        } else {
+            clipRefreshing = false
+            clipItems = localFallbackClips(q, f)
+        }
+    }
+
+    private fun localFallbackClips(query: String, filter: String): List<RemoteClipboardEntry> {
+        if (filter == "pc") return emptyList()
+        val q = query.lowercase()
+        return runCatching { clipStore.loadAll() }.getOrDefault(emptyList())
+            .filter { q.isEmpty() || it.text.lowercase().contains(q) }
+            .take(40)
+            .mapIndexed { idx, it ->
+                RemoteClipboardEntry(
+                    id = -(idx + 1L),
+                    isPhone = true,
+                    mime = "text/plain",
+                    text = it.text,
+                    sizeBytes = it.sizeBytes.toLong(),
+                    pinned = false,
+                    updatedAt = 0L
+                )
+            }
+    }
+
+    private fun loadThumb(id: Long, diskFile: File, onReady: (Bitmap?) -> Unit) {
+        val ip = pcIp
+        if (ip.isEmpty() || id <= 0L) {
+            onReady(null)
+            return
+        }
+        io.execute {
+            val bmp = remoteClient.fetchClipboardMediaBytes(ip, id)
+                .getOrNull()
+                ?.let { bytes ->
+                    decodeThumbnail(bytes, 480)?.also { b ->
+                        runCatching {
+                            diskFile.outputStream().use { out ->
+                                b.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                            }
+                            pruneThumbCache()
+                        }
+                    }
+                }
+            runOnUiThread { onReady(bmp) }
+        }
+    }
+
+    private fun pruneThumbCache() {
+        val files = thumbDir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return
+        var total = files.sumOf { it.length() }
+        var remaining = files.size
+        for (f in files) {
+            if (remaining <= 100 && total <= 50L * 1024L * 1024L) break
+            val len = f.length()
+            if (f.delete()) {
+                total -= len
+                remaining--
+            }
+        }
+    }
+
+    private fun decodeThumbnail(bytes: ByteArray, maxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) sample *= 2
+        return runCatching {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        }.getOrNull()
+    }
+
+    private fun onClipTap(entry: RemoteClipboardEntry) {
+        when {
+            entry.mime.startsWith("image/", ignoreCase = true) -> downloadClipMedia(entry)
+            entry.mime.equals("file/ref", ignoreCase = true) -> {
+                copyClipText(entry)
+                toast("已复制文件名，长按可保存或置顶")
+            }
+            else -> copyClipText(entry)
+        }
+    }
+
+    private fun copyClipText(entry: RemoteClipboardEntry) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("PhoneSync", entry.text))
+        if (!online && entry.id < 0L) {
+            sendTextToService(entry.text)
+        }
+        toast("已复制到本机剪贴板")
+    }
+
+    private fun downloadClipMedia(entry: RemoteClipboardEntry) {
+        val ip = pcIp
+        if (ip.isEmpty() || entry.id <= 0L) return
+        val safeName = entry.text.ifBlank { "image_${entry.id}.png" }
+        val destFile = File(
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "PhoneSync"),
+            safeName
+        )
+        toast("正在保存：$safeName")
+        io.execute {
+            val res = remoteClient.downloadClipboardMediaToFile(ip, entry.id, destFile)
+            runOnUiThread {
+                res.onSuccess { bytes -> toast("已保存到 Download/PhoneSync/$safeName（${formatSize(bytes)}）") }
+                    .onFailure { toast("保存失败：${it.message}") }
+            }
+        }
+    }
+
+    private fun togglePinClip(entry: RemoteClipboardEntry) {
+        val ip = pcIp
+        if (ip.isEmpty() || entry.id <= 0L) return
+        io.execute {
+            val res = remoteClient.pinClipboard(ip, entry.id)
+            runOnUiThread {
+                res.onSuccess { pinned ->
+                    toast(if (pinned) "已置顶" else "已取消置顶")
+                    loadClipboard()
+                }.onFailure { toast("操作失败：${it.message}") }
+            }
+        }
+    }
+
+    private fun deleteClip(entry: RemoteClipboardEntry) {
+        val ip = pcIp
+        if (ip.isEmpty() || entry.id <= 0L) return
+        io.execute {
+            val res = remoteClient.deleteClipboard(ip, entry.id)
+            runOnUiThread {
+                res.onSuccess {
+                    runCatching { File(thumbDir, "${entry.id}.jpg").delete() }
+                    toast("已删除")
+                    loadClipboard()
+                }.onFailure { toast("删除失败：${it.message}") }
+            }
+        }
+    }
+
+    private fun loadFiles(path: String, userInitiated: Boolean = false) {
+        val ip = pcIp
+        if (ip.isEmpty() || !online) {
+            fsRefreshing = false
+            fsError = null
+            drives = emptyList()
+            fsEntries = emptyList()
+            return
+        }
+        fsError = null
+        currentPath = path
+        if (userInitiated) fsRefreshing = true
+        if (path.isEmpty()) {
+            io.execute {
+                val res = remoteClient.listDrives(ip)
+                runOnUiThread {
+                    fsRefreshing = false
+                    res.onSuccess { drives = it }
+                        .onFailure { fsError = "读取磁盘失败：${it.message}" }
+                }
+            }
+        } else {
+            io.execute {
+                val res = remoteClient.listDir(ip, path)
+                runOnUiThread {
+                    fsRefreshing = false
+                    res.onSuccess { fsEntries = it }
+                        .onFailure { fsError = "打开目录失败：${it.message}" }
+                }
+            }
+        }
+    }
+
+    private fun goUpDir() {
+        val p = currentPath.trimEnd('\\')
+        if (p.length <= 2) {
+            loadFiles("")
+            return
+        }
+        val idx = p.lastIndexOf('\\')
+        loadFiles(if (idx <= 2) p.substring(0, 2) + "\\" else p.substring(0, idx))
+    }
+
+    private fun downloadPcFile(entry: PcFsEntry) {
+        val ip = pcIp
+        val destFile = File(
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "PhoneSync"),
+            entry.name
+        )
+        val startMs = System.currentTimeMillis()
+        transferProgress = TransferProgressState("正在下载", entry.name, 0f, false, "准备中...")
+        io.execute {
+            val res = remoteClient.downloadFile(ip, entry.path, destFile) { done, total ->
+                val sec = ((System.currentTimeMillis() - startMs) / 1000.0).coerceAtLeast(0.05)
+                val speed = String.format(Locale.US, "%.1f MB/s", (done / 1048576.0) / sec)
+                val pct = if (total > 0L) ((done * 100L) / total).toInt().coerceIn(0, 100) else 0
+                runOnUiThread {
+                    transferProgress = TransferProgressState(
+                        title = "正在下载",
+                        fileName = entry.name,
+                        progress = if (total > 0L) done.toFloat() / total.toFloat() else 0f,
+                        indeterminate = total <= 0L,
+                        detail = if (total > 0L) "$pct% · ${formatSize(done)} / ${formatSize(total)} · $speed" else "${formatSize(done)} · $speed"
+                    )
+                }
+            }
+            runOnUiThread {
+                transferProgress = null
+                res.onSuccess { bytes ->
+                    val sec = ((System.currentTimeMillis() - startMs) / 1000.0).coerceAtLeast(0.05)
+                    toast("下载完成：${entry.name}（均速 ${String.format(Locale.US, "%.1f MB/s", (bytes / 1048576.0) / sec)}）")
+                }.onFailure { toast("下载失败：${it.message}") }
+            }
+        }
+    }
+
+    private fun uploadUriToCurrentDir(uri: Uri) {
+        val ip = pcIp
+        val targetDir = currentPath
+        if (ip.isEmpty() || targetDir.isEmpty()) return
+        var fileName = "upload_${System.currentTimeMillis()}"
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) {
+                cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { fileName = it }
+            }
+        }
+        val startMs = System.currentTimeMillis()
+        transferProgress = TransferProgressState("正在上传", fileName, 0f, true, "准备中...")
+        io.execute {
+            val temp = File(cacheDir, fileName)
+            try {
+                contentResolver.openInputStream(uri)?.use { ins -> temp.outputStream().use { out -> ins.copyTo(out) } }
+                    ?: error("无法读取所选文件")
+                val remotePath = if (targetDir.endsWith("\\")) "$targetDir$fileName" else "$targetDir\\$fileName"
+                val res = remoteClient.uploadFile(ip, remotePath, temp) { done, total ->
+                    val sec = ((System.currentTimeMillis() - startMs) / 1000.0).coerceAtLeast(0.05)
+                    val speed = String.format(Locale.US, "%.1f MB/s", (done / 1048576.0) / sec)
+                    val pct = if (total > 0L) ((done * 100L) / total).toInt().coerceIn(0, 100) else 0
+                    runOnUiThread {
+                        transferProgress = TransferProgressState(
+                            title = "正在上传",
+                            fileName = fileName,
+                            progress = if (total > 0L) done.toFloat() / total.toFloat() else 0f,
+                            indeterminate = total <= 0L,
+                            detail = "$pct% · ${formatSize(done)} / ${formatSize(total)} · $speed"
+                        )
+                    }
+                }
+                runOnUiThread {
+                    transferProgress = null
+                    res.onSuccess { bytes ->
+                        val sec = ((System.currentTimeMillis() - startMs) / 1000.0).coerceAtLeast(0.05)
+                        toast("上传完成：$fileName（均速 ${String.format(Locale.US, "%.1f MB/s", (bytes / 1048576.0) / sec)}）")
+                        loadFiles(targetDir)
+                    }.onFailure { toast("上传失败：${it.message}") }
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    transferProgress = null
+                    toast("上传异常：${t.message}")
+                }
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+
+    private fun mkdirOnPc(name: String) {
+        val ip = pcIp
+        if (ip.isEmpty() || currentPath.isEmpty()) return
+        val remotePath = if (currentPath.endsWith("\\")) "$currentPath$name" else "$currentPath\\$name"
+        io.execute {
+            val res = remoteClient.mkdir(ip, remotePath)
+            runOnUiThread {
+                res.onSuccess {
+                    toast("已创建：$name")
+                    loadFiles(currentPath)
+                }.onFailure { toast("创建失败：${it.message}") }
+            }
+        }
+    }
+
+    private fun discoverAndReconnect() {
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+        val saved = prefs.getString("pc_ip", "").orEmpty()
+        toast("正在局域网寻找已配对电脑...")
+        io.execute {
+            val foundIp = LanDiscoveryClient.discoverPcIp(localIdentity.deviceId)
+            val targetIp = foundIp ?: saved
+            runOnUiThread {
+                if (targetIp.isNotEmpty()) {
+                    if (foundIp != null && foundIp != saved) {
+                        prefs.edit().putString("pc_ip", foundIp).apply()
+                        pcIp = foundIp
+                        remoteClient.resetClient()
+                    }
+                    startSyncService(targetIp)
+                    toast(if (foundIp != null) "已发现电脑：$foundIp，正在连接..." else "正在重连 $targetIp...")
+                } else {
+                    toast("未发现电脑，请确认在同一 WiFi 或热点，或手动填写 IP")
+                    showPairDialog = true
+                }
+            }
+        }
+    }
+
+    private fun batchSync() {
+        val intent = Intent(this, PhoneSyncService::class.java).apply {
+            action = PhoneSyncService.ACTION_SYNC_BATCH
+        }
+        ContextCompat.startForegroundService(this, intent)
+        toast(if (online) "已发起批量推送（SHA-256 自动去重）" else "当前未连接电脑，已保留本地缓存")
+    }
+
+    private fun pushCurrentClipboard() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val text = runCatching {
+            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        }.getOrDefault("")
+        if (text.isEmpty()) {
+            toast("系统剪贴板为空（Android 17 限制直接读取）")
+            return
+        }
+        sendTextToService(text)
+        toast(if (online) "已推送到电脑 (${text.length}字)" else "未连接电脑，已暂存本地")
+    }
+
+    private fun sendTextToService(text: String) {
+        val svc = Intent(this, PhoneSyncService::class.java).apply {
+            action = PhoneSyncService.ACTION_SEND_TEXT
+            putExtra(PhoneSyncService.EXTRA_TEXT, text)
+        }
+        ContextCompat.startForegroundService(this, svc)
+    }
+
+    private fun doPair(ip: String, code: String, onDone: (() -> Unit)? = null) {
+        if (ip.isEmpty() || code.length != 6) {
+            toast("请填写电脑 IP 和 6 位配对码")
+            return
+        }
+        statusText = "正在配对 $ip..."
+        io.execute {
+            val client = PhoneSyncClient(identityManager, localIdentity, ClipboardEchoGuard(), {}, {})
+            val res = client.pair(ip, code, "${Build.MANUFACTURER}-${Build.MODEL}")
+            runOnUiThread {
+                res.onSuccess { name ->
+                    getSharedPreferences("phonesync", MODE_PRIVATE).edit().putString("pc_ip", ip).apply()
+                    pcIp = ip
+                    remoteClient.resetClient()
+                    startSyncService(ip)
+                    toast("已与 $name 建立 mTLS 双向信任")
+                    onDone?.invoke()
+                }.onFailure { err ->
+                    statusText = "配对失败: ${err.message}"
+                    toast("配对失败: ${err.message}")
+                }
+            }
+        }
+    }
+
+    private fun startSyncService(ip: String) {
+        val intent = Intent(this, PhoneSyncService::class.java).apply {
+            action = PhoneSyncService.ACTION_START
+            putExtra(PhoneSyncService.EXTRA_PC_IP, ip)
+        }
+        ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun requestNeededPermissions() {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                perms += Manifest.permission.POST_NOTIFICATIONS
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+                perms += Manifest.permission.READ_MEDIA_IMAGES
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
+                perms += Manifest.permission.READ_MEDIA_VIDEO
+            }
+        }
+        if (perms.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, perms.toTypedArray(), 100)
+        } else {
+            toast("所需权限已全部授权")
+        }
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+}

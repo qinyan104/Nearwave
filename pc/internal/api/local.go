@@ -1,0 +1,284 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"phonesync-pc/internal/autostart"
+	"phonesync-pc/internal/clipboard"
+	"phonesync-pc/internal/config"
+	"phonesync-pc/internal/security"
+	"phonesync-pc/internal/store"
+	syncsrv "phonesync-pc/internal/sync"
+	"phonesync-pc/internal/webdav"
+)
+
+const LocalAPIAddr = "127.0.0.1:48195"
+
+type StatusResponse struct {
+	DeviceID      string `json:"deviceId"`
+	DeviceName    string `json:"deviceName"`
+	Fingerprint   string `json:"fingerprint"`
+	PairCode      string `json:"pairCode"`
+	MountDrive    string `json:"mountDrive"`
+	MountMode     string `json:"mountMode"`
+	PeerConnected bool   `json:"peerConnected"`
+	PeerName      string `json:"peerName"`
+	PeerIP        string `json:"peerIP"`
+	Paused        bool   `json:"paused"`
+	Autostart     bool   `json:"autostart"`
+}
+
+type ClipboardItem struct {
+	ID        int64  `json:"id"`
+	IsPhone   bool   `json:"isPhone"`
+	Mime      string `json:"mime"`
+	Text      string `json:"text"`
+	LocalPath string `json:"localPath,omitempty"`
+	SizeBytes int64  `json:"sizeBytes"`
+	Available bool   `json:"available"`
+	Pinned    bool   `json:"pinned"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// NewLocalHandler exposes a strict 127.0.0.1-only JSON API for the WinUI 3 native shell.
+func NewLocalHandler(
+	cfg *config.Config,
+	id *security.DeviceIdentity,
+	deviceName string,
+	st *store.Store,
+	srv *syncsrv.Server,
+	guard *clipboard.EchoGuard,
+	paused *atomic.Bool,
+	onQuit func(),
+) http.Handler {
+	mux := http.NewServeMux()
+
+	writeJSON := func(w http.ResponseWriter, code int, v any) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		connected, _, peerIP, peerName := srv.ActivePeerInfo()
+		mode := webdav.MountMode()
+		if mode == "none" {
+			mode = "挂载中"
+		}
+		writeJSON(w, http.StatusOK, StatusResponse{
+			DeviceID:      id.DeviceID,
+			DeviceName:    deviceName,
+			Fingerprint:   id.Fingerprint,
+			PairCode:      srv.PairingCode(),
+			MountDrive:    cfg.MountDrive,
+			MountMode:     mode,
+			PeerConnected: connected,
+			PeerName:      peerName,
+			PeerIP:        peerIP,
+			Paused:        paused.Load(),
+			Autostart:     autostart.IsEnabled(),
+		})
+	})
+
+	mux.HandleFunc("/api/clipboard", func(w http.ResponseWriter, r *http.Request) {
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		src := r.URL.Query().Get("source")
+		limit := 100
+		if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= 300 {
+			limit = l
+		}
+		rows, err := st.SearchClipboard(q, limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		out := make([]ClipboardItem, 0, len(rows))
+		for _, row := range rows {
+			isPhone := row.SourceDeviceID != id.DeviceID
+			if src == "phone" && !isPhone {
+				continue
+			}
+			if src == "pc" && isPhone {
+				continue
+			}
+			avail := true
+			if row.LocalPath != "" {
+				if _, statErr := os.Stat(row.LocalPath); statErr != nil {
+					avail = false
+				}
+			}
+			out = append(out, ClipboardItem{
+				ID:        row.ID,
+				IsPhone:   isPhone,
+				Mime:      row.MIME,
+				Text:      row.TextContent,
+				LocalPath: row.LocalPath,
+				SizeBytes: row.SizeBytes,
+				Available: avail,
+				Pinned:    row.Pinned,
+				UpdatedAt: row.UpdatedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+
+	mux.HandleFunc("/api/clipboard/media", func(w http.ResponseWriter, r *http.Request) {
+		itemID, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+		if err != nil {
+			http.Error(w, "invalid id", http.StatusBadRequest)
+			return
+		}
+		e, err := st.GetClipboardByID(itemID)
+		if err != nil || e.LocalPath == "" {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		http.ServeFile(w, r, e.LocalPath)
+	})
+
+	mux.HandleFunc("/api/clipboard/reveal", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		itemID, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+			return
+		}
+		e, err := st.GetClipboardByID(itemID)
+		if err != nil || e.LocalPath == "" {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file path missing"})
+			return
+		}
+		_ = exec.Command("explorer.exe", "/select,"+e.LocalPath).Start()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/clipboard/copy", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		itemID, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+			return
+		}
+		e, err := st.GetClipboardByID(itemID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		guard.MarkIncoming(e.SHA256)
+		if (e.MIME == "file/ref" || strings.HasPrefix(e.MIME, "image/")) && e.LocalPath != "" {
+			if _, statErr := os.Stat(e.LocalPath); statErr != nil {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "源文件已离线或已移动"})
+				return
+			}
+			_ = exec.Command("explorer.exe", "/select,"+e.LocalPath).Start()
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revealed": true})
+			return
+		}
+		if err := clipboard.WriteText(e.TextContent); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/clipboard/pin", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		itemID, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+			return
+		}
+		pinned, err := st.TogglePinClipboard(itemID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pinned": pinned})
+	})
+
+	mux.HandleFunc("/api/clipboard/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		itemID, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+			return
+		}
+		if err := st.DeleteClipboard(itemID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/clipboard/clear", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		if err := st.ClearClipboard(true); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/pause/toggle", func(w http.ResponseWriter, r *http.Request) {
+		next := !paused.Load()
+		paused.Store(next)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": next})
+	})
+
+	mux.HandleFunc("/api/autostart/toggle", func(w http.ResponseWriter, r *http.Request) {
+		next := !autostart.IsEnabled()
+		if err := autostart.SetEnabled(next); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "autostart": next})
+	})
+
+	mux.HandleFunc("/api/pair/refresh", func(w http.ResponseWriter, r *http.Request) {
+		code, err := srv.StartPairingWindow(5 * time.Minute)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pairCode": code})
+	})
+
+	mux.HandleFunc("/api/mount/open", func(w http.ResponseWriter, r *http.Request) {
+		_ = exec.Command("explorer.exe", cfg.MountDrive+`\`).Start()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		if onQuit != nil {
+			go func() {
+				time.Sleep(80 * time.Millisecond)
+				onQuit()
+			}()
+		}
+	})
+
+	return mux
+}

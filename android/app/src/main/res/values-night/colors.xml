@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_canvas">#0F1115</color>
+    <color name="bg_card">#191C22</color>
+    <color name="bg_card_subtle">#22262F</color>
+    <color name="bg_input">#13161B</color>
+    <color name="bg_nav">#14171D</color>
+    <color name="stroke_card">#252A34</color>
+    <color name="divider_inset">#232833</color>
+    <color name="text_primary">#F3F4F6</color>
+    <color name="text_secondary">#9AA0AC</color>
+    <color name="text_tertiary">#6B7280</color>
+    <color name="accent_primary">#4F8BFF</color>
+    <color name="accent_soft">#1B2A47</color>
+    <color name="status_online">#22C55E</color>
+    <color name="status_online_soft">#142B1E</color>
+    <color name="status_offline">#6B7280</color>
+    <color name="status_offline_soft">#22262F</color>
+    <color name="badge_orange">#FB923C</color>
+    <color name="badge_purple">#A78BFA</color>
+    <color name="badge_teal">#2DD4BF</color>
+    <color name="ripple_soft">#1CFFFFFF</color>
+    <color name="widget_bg">#EB191C22</color>
+    <color name="widget_stroke">#2EFFFFFF</color>
+    <color name="banner_bg">#2A2216</color>
+    <color name="banner_stroke">#4C3B1F</color>
+    <color name="banner_text">#F6C66A</color>
+</resources>

@@ -1,0 +1,720 @@
+using System.Collections.ObjectModel;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
+using System.Windows.Input;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Windows.Graphics;
+using WinRT.Interop;
+
+namespace PhoneSync;
+
+public sealed class ClipboardItemVm
+{
+    public long ID { get; init; }
+    public bool IsPhone { get; init; }
+    public bool ShowSource { get; init; } = true;
+    public string Mime { get; init; } = "text/plain";
+    public string Text { get; init; } = "";
+    public long SizeBytes { get; init; }
+    public bool Available { get; init; } = true;
+    public bool Pinned { get; init; }
+
+    public bool IsImage => Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+    public bool IsFile => string.Equals(Mime, "file/ref", StringComparison.OrdinalIgnoreCase);
+    public Visibility ImageVisibility => IsImage ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FileVisibility => IsFile ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility TextVisibility => (!IsImage && !IsFile) ? Visibility.Visible : Visibility.Collapsed;
+    public string ImageFallbackLabel => Available ? Text : $"{Text}（文件已离线或已移动）";
+    public string SizeLabel => FormatSize(SizeBytes);
+    public string FileExt => IsFile ? System.IO.Path.GetExtension(Text).TrimStart('.').ToUpperInvariant() : "";
+    public string FileMetaLabel => string.IsNullOrEmpty(FileExt)
+        ? (SizeBytes == 0 ? "文件夹" : SizeLabel)
+        : $"{FileExt} · {SizeLabel}";
+
+    public string SourceGlyph => IsPhone ? "\uE8EA" : "\uE7F4";
+    public Visibility SourceVisibility => ShowSource ? Visibility.Visible : Visibility.Collapsed;
+    public string PinGlyph => Pinned ? "\uE735" : "\uE734";
+    public double ActionsIdleOpacity => Pinned ? 0.9 : 0.0;
+    public Brush PinForeground => Pinned
+        ? (Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var a) && a is Brush ab ? ab : new SolidColorBrush(Colors.LightSkyBlue))
+        : (Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out var s) && s is Brush sb ? sb : new SolidColorBrush(Colors.Gray));
+    public string MetaText { get; init; } = "";
+    public Visibility PinnedVisibility => Pinned ? Visibility.Visible : Visibility.Collapsed;
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return $"{kb:F1} KB";
+        double mb = kb / 1024.0;
+        if (mb < 1024) return $"{mb:F1} MB";
+        return $"{mb / 1024.0:F2} GB";
+    }
+}
+
+public sealed partial class MainWindow : Window
+{
+    private const int PopoverWidthDip = 368;
+    private const int PopoverHeightDip = 560;
+    private const int GWL_STYLE = -16;
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_BORDER = 0x00800000;
+    private const int WS_DLGFRAME = 0x00400000;
+    private const int WS_SYSMENU = 0x00080000;
+    private const int WS_EX_WINDOWEDGE = 0x00000100;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+
+    private const uint DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const uint DWMWA_BORDER_COLOR = 34;
+    private const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
+    private const uint DWMWCP_ROUND = 2;
+    private const uint SPI_GETWORKAREA = 0x0030;
+
+    private readonly Action _onQuit;
+    private readonly HttpClient _http = new() { BaseAddress = new Uri(App.ApiBase), Timeout = TimeSpan.FromSeconds(2) };
+    private readonly ObservableCollection<ClipboardItemVm> _items = [];
+    private readonly DispatcherTimer _pollTimer;
+    private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _searchTimer;
+
+    private IntPtr _hwnd;
+    private AppWindow _appWindow = null!;
+    private bool _isVisible;
+    private bool _isSettings;
+    private bool _showPairWhenConnected;
+    private bool _suppressToggles;
+    private string _filterSource = "all";
+    private string _lastListSig = "";
+    private long _lastShownMs;
+    private long _lastBlurMs;
+    private int? _lastTrayX;
+
+    public ICommand TogglePopoverCommand { get; }
+    public ICommand OpenPanelCommand { get; }
+    public ICommand OpenMountCommand { get; }
+    public ICommand ExitCommand { get; }
+
+    public MainWindow(Action onQuit)
+    {
+        _onQuit = onQuit;
+        TogglePopoverCommand = new RelayCommand(() => DispatcherQueue.TryEnqueue(TogglePopover));
+        OpenPanelCommand = new RelayCommand(() => DispatcherQueue.TryEnqueue(ShowPopover));
+        OpenMountCommand = new RelayCommand(() => DispatcherQueue.TryEnqueue(async () => await _http.PostAsync("/api/mount/open", null)));
+        ExitCommand = new RelayCommand(() => DispatcherQueue.TryEnqueue(() => _onQuit()));
+        InitializeComponent();
+
+        ClipListView.ItemsSource = _items;
+        TrayIcon.LeftClickCommand = TogglePopoverCommand;
+        TrayIcon.DoubleClickCommand = TogglePopoverCommand;
+
+        _hwnd = WindowNative.GetWindowHandle(this);
+        var winId = Win32Interop.GetWindowIdFromWindow(_hwnd);
+        _appWindow = AppWindow.GetFromWindowId(winId);
+
+        // Native Win11 flyout window: frameless, rounded, always-on-top, hidden from taskbar.
+        _appWindow.IsShownInSwitchers = false;
+        if (_appWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsResizable = false;
+            presenter.IsMaximizable = false;
+            presenter.IsMinimizable = false;
+            presenter.IsAlwaysOnTop = true;
+        }
+        // Strip leftover Win32 border/frame styles (OverlappedPresenter leaves WS_DLGFRAME|WS_SYSMENU|WS_EX_WINDOWEDGE).
+        int style = GetWindowLong(_hwnd, GWL_STYLE);
+        style &= ~(WS_BORDER | WS_DLGFRAME | WS_SYSMENU);
+        SetWindowLong(_hwnd, GWL_STYLE, style);
+        int exStyle = GetWindowLong(_hwnd, GWL_EXSTYLE);
+        exStyle &= ~WS_EX_WINDOWEDGE;
+        SetWindowLong(_hwnd, GWL_EXSTYLE, exStyle);
+        SetWindowPos(_hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+
+        uint darkMode = 1;
+        DwmSetWindowAttribute(_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(uint));
+        uint roundPref = DWMWCP_ROUND;
+        DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref roundPref, sizeof(uint));
+        uint noColor = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(_hwnd, DWMWA_BORDER_COLOR, ref noColor, sizeof(uint));
+
+        TrayIcon.Icon = CreateTrayIcon();
+
+        RootGrid.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Escape)
+            {
+                if (_isSettings) ShowSettings(false);
+                else HidePopover();
+            }
+        };
+
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated && _isVisible)
+            {
+                if (NowMs() - _lastShownMs < 300) return;
+                _lastBlurMs = NowMs();
+                HidePopover();
+            }
+        };
+
+        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _pollTimer.Tick += async (_, _) =>
+        {
+            if (_isVisible) await RefreshAllAsync();
+        };
+        _pollTimer.Start();
+
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            AnimateOpacity(ToastBorder, 0, 140);
+        };
+
+        _searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _searchTimer.Tick += async (_, _) =>
+        {
+            _searchTimer.Stop();
+            await RefreshListAsync();
+        };
+    }
+
+    public void InitializeHidden()
+    {
+        TrayIcon.ForceCreate(enablesEfficiencyMode: false);
+        PositionAboveTray();
+        _appWindow.Hide();
+        _isVisible = false;
+    }
+
+    public void DisposeTray()
+    {
+        try
+        {
+            _pollTimer.Stop();
+            _toastTimer.Stop();
+            _searchTimer.Stop();
+            TrayIcon.Dispose();
+        }
+        catch { }
+    }
+
+    private void TogglePopover()
+    {
+        if (_isVisible)
+        {
+            HidePopover();
+            return;
+        }
+        if (NowMs() - _lastBlurMs < 350) return;
+        if (GetCursorPos(out POINT pt))
+        {
+            _lastTrayX = pt.X;
+        }
+        ShowPopover();
+    }
+
+    private async void ShowPopover()
+    {
+        PositionAboveTray();
+        _lastShownMs = NowMs();
+        _isVisible = true;
+        ContentHost.Opacity = 1;
+        ContentHost.RenderTransform = null;
+        _appWindow.Show(activateWindow: true);
+        ShowWindow(_hwnd, 5 /* SW_SHOW */);
+        Activate();
+        SetForegroundWindow(_hwnd);
+        PlayOpenAnimation();
+        await RefreshAllAsync();
+    }
+
+    private void HidePopover()
+    {
+        if (!_isVisible) return;
+        _isVisible = false;
+        PlayCloseAnimation(() => _appWindow.Hide());
+    }
+
+    private void PositionAboveTray()
+    {
+        double dpi = GetDpiForWindow(_hwnd);
+        if (dpi <= 0) dpi = 96;
+        double scale = dpi / 96.0;
+
+        int winW = (int)Math.Round(PopoverWidthDip * scale);
+        int winH = (int)Math.Round(PopoverHeightDip * scale);
+        int margin = (int)Math.Round(12 * scale);
+
+        _appWindow.Resize(new SizeInt32(winW, winH));
+
+        if (!SystemParametersInfo(SPI_GETWORKAREA, 0, out RECT work, 0))
+            return;
+
+        int x = _lastTrayX.HasValue ? _lastTrayX.Value - winW / 2 : work.Right - winW - margin;
+        x = Math.Clamp(x, work.Left + margin, work.Right - winW - margin);
+        int y = Math.Max(work.Top + margin, work.Bottom - winH - margin);
+        _appWindow.Move(new PointInt32(x, y));
+    }
+
+    private void PlayOpenAnimation()
+    {
+        var transform = new TranslateTransform { Y = 10 };
+        ContentHost.RenderTransform = transform;
+        var sb = new Storyboard();
+        var slide = new DoubleAnimation
+        {
+            From = 10,
+            To = 0,
+            Duration = new Duration(TimeSpan.FromMilliseconds(160)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(slide, transform);
+        Storyboard.SetTargetProperty(slide, "Y");
+        sb.Children.Add(slide);
+        // Clear RenderTransform completely at rest so ClearType / vector text stays razor-sharp.
+        sb.Completed += (_, _) => ContentHost.RenderTransform = null;
+        sb.Begin();
+    }
+
+    private void PlayCloseAnimation(Action onDone)
+    {
+        var transform = new TranslateTransform { Y = 0 };
+        ContentHost.RenderTransform = transform;
+        var sb = new Storyboard();
+        var slide = new DoubleAnimation
+        {
+            To = 10,
+            Duration = new Duration(TimeSpan.FromMilliseconds(100)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        Storyboard.SetTarget(slide, transform);
+        Storyboard.SetTargetProperty(slide, "Y");
+        sb.Children.Add(slide);
+        sb.Completed += (_, _) =>
+        {
+            ContentHost.RenderTransform = null;
+            onDone();
+        };
+        sb.Begin();
+    }
+
+    private static void AnimateOpacity(UIElement el, double to, int ms)
+    {
+        var sb = new Storyboard();
+        var fade = new DoubleAnimation
+        {
+            To = to,
+            Duration = new Duration(TimeSpan.FromMilliseconds(ms)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(fade, el);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        sb.Children.Add(fade);
+        sb.Begin();
+    }
+
+    private void ShowToast(string msg)
+    {
+        ToastText.Text = msg;
+        AnimateOpacity(ToastBorder, 1, 120);
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    private Brush GetThemeBrush(string key) =>
+        Application.Current.Resources.TryGetValue(key, out var val) && val is Brush b
+            ? b
+            : new SolidColorBrush(Colors.Gray);
+
+    private async Task RefreshAllAsync()
+    {
+        await RefreshStatusAsync();
+        await RefreshListAsync();
+    }
+
+    private async Task RefreshStatusAsync()
+    {
+        try
+        {
+            var s = await _http.GetFromJsonAsync<StatusDto>("/api/status");
+            if (s is null) return;
+
+            DeviceNameText.Text = s.PeerConnected ? (string.IsNullOrWhiteSpace(s.PeerName) ? "Redmi K60" : s.PeerName) : "PhoneSync";
+            ProtocolText.Text = s.PeerConnected ? "mTLS 1.3" : "离线";
+            MountDriveLabel.Text = s.MountDrive;
+
+            StatusDot.Fill = s.Paused
+                ? GetThemeBrush("SystemFillColorCautionBrush")
+                : s.PeerConnected
+                    ? GetThemeBrush("SystemFillColorSuccessBrush")
+                    : GetThemeBrush("SystemFillColorNeutralBrush");
+            FootDot.Fill = s.Paused
+                ? GetThemeBrush("SystemFillColorCautionBrush")
+                : GetThemeBrush("SystemFillColorSuccessBrush");
+            FootStatusText.Text = s.Paused ? "同步已暂停（点击恢复）" : "实时同步中";
+
+            PairCodeText.Text = string.IsNullOrWhiteSpace(s.PairCode) ? "------" : s.PairCode;
+            FingerprintText.Text = string.IsNullOrWhiteSpace(s.Fingerprint) ? "-" : s.Fingerprint;
+            var peerLabel = string.IsNullOrWhiteSpace(s.PeerName) ? "Redmi K60" : s.PeerName;
+            ConnectedTitleText.Text = $"已连接 · {peerLabel}";
+            ConnectedCardRow.Visibility = s.PeerConnected ? Visibility.Visible : Visibility.Collapsed;
+            PairCodeSection.Visibility = (!s.PeerConnected || _showPairWhenConnected) ? Visibility.Visible : Visibility.Collapsed;
+            ShowPairBtn.Content = _showPairWhenConnected ? "收起" : "绑定新设备";
+
+            _suppressToggles = true;
+            AutostartToggle.IsOn = s.Autostart;
+            PauseToggle.IsOn = s.Paused;
+            _suppressToggles = false;
+        }
+        catch { }
+    }
+
+    private async Task RefreshListAsync()
+    {
+        try
+        {
+            var q = Uri.EscapeDataString(SearchBox.Text?.Trim() ?? "");
+            var list = await _http.GetFromJsonAsync<List<ClipboardItemDto>>($"/api/clipboard?q={q}&source={_filterSource}&limit=80") ?? [];
+            // Only touch ListView when content actually changed (eliminates 2s flicker & scroll reset).
+            var sig = $"{_filterSource}|{q}|" + string.Join(",", list.Select(x => $"{x.ID}:{(x.Pinned ? 1 : 0)}:{x.UpdatedAt}"));
+            if (sig == _lastListSig)
+                return;
+            _lastListSig = sig;
+
+            _items.Clear();
+            bool showSource = _filterSource == "all";
+            foreach (var it in list)
+            {
+                var timeStr = FormatTime(it.UpdatedAt);
+                _items.Add(new ClipboardItemVm
+                {
+                    ID = it.ID,
+                    IsPhone = it.IsPhone,
+                    ShowSource = showSource,
+                    Mime = string.IsNullOrEmpty(it.Mime) ? "text/plain" : it.Mime,
+                    Text = it.Text,
+                    SizeBytes = it.SizeBytes,
+                    Available = it.Available,
+                    Pinned = it.Pinned,
+                    MetaText = showSource ? $"{(it.IsPhone ? "手机" : "电脑")} · {timeStr}" : timeStr
+                });
+            }
+            EmptyText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyText.Text = string.IsNullOrWhiteSpace(SearchBox.Text) ? "暂无剪贴板记录" : "没有匹配内容";
+        }
+        catch { }
+    }
+
+    private void ShowSettings(bool show)
+    {
+        _isSettings = show;
+        if (!show) _showPairWhenConnected = false;
+        MainView.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        SettingsView.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var activeBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+        var idleBg = new SolidColorBrush(Colors.Transparent);
+        ClipboardBtn.Background = show ? idleBg : activeBg;
+        SettingsBtn.Background = show ? activeBg : idleBg;
+    }
+
+    private async void ShowPairBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _showPairWhenConnected = !_showPairWhenConnected;
+        await RefreshStatusAsync();
+    }
+
+    private async void ClipboardBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isSettings)
+        {
+            ShowSettings(false);
+        }
+        else
+        {
+            await RefreshListAsync();
+            ShowToast("已刷新");
+        }
+    }
+
+    private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        _searchTimer.Stop();
+        _searchTimer.Start();
+    }
+
+    private void SourceBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedItem is SelectorBarItem item && item.Tag is string src)
+        {
+            _filterSource = src;
+            _ = RefreshListAsync();
+        }
+    }
+
+    private void ClipListView_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue) return;
+        if (args.Item is not ClipboardItemVm vm) return;
+        if (args.ItemContainer?.ContentTemplateRoot is not FrameworkElement root) return;
+
+        try
+        {
+            if (root.FindName("PreviewImage") is Image previewImg && vm.IsImage)
+            {
+                var fallback = root.FindName("ImageFallbackText") as TextBlock;
+                if (!vm.Available)
+                {
+                    previewImg.Source = null;
+                    previewImg.Visibility = Visibility.Collapsed;
+                    if (fallback is not null) fallback.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    previewImg.Visibility = Visibility.Visible;
+                    if (fallback is not null) fallback.Visibility = Visibility.Collapsed;
+                    var bmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+                    {
+                        DecodePixelHeight = 264,
+                        UriSource = new Uri($"{App.ApiBase}/api/clipboard/media?id={vm.ID}")
+                    };
+                    bmp.ImageFailed += (_, _) =>
+                    {
+                        previewImg.Visibility = Visibility.Collapsed;
+                        if (fallback is not null)
+                        {
+                            fallback.Text = $"{vm.Text}（预览加载失败）";
+                            fallback.Visibility = Visibility.Visible;
+                        }
+                    };
+                    previewImg.Source = bmp;
+                }
+            }
+            if (root.FindName("FileTypeIcon") is Image fileIcon && vm.IsFile)
+            {
+                var targetId = vm.ID;
+                fileIcon.Tag = targetId;
+                ShellFileIconProvider.ApplyIconAsync(
+                    vm.Text,
+                    string.IsNullOrEmpty(vm.FileExt) && vm.SizeBytes == 0,
+                    pngPath =>
+                    {
+                        if (pngPath is null) return;
+                        DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (fileIcon.Tag is long id && id == targetId)
+                            {
+                                fileIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(pngPath));
+                            }
+                        });
+                    });
+            }
+        }
+        catch { }
+    }
+
+    private async void ClipListView_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is ClipboardItemVm vm)
+        {
+            var resp = await _http.PostAsync($"/api/clipboard/copy?id={vm.ID}", null);
+            if (!resp.IsSuccessStatusCode)
+                ShowToast("源文件已离线或已移动");
+            else
+                ShowToast(vm.IsImage || vm.IsFile ? "已在资源管理器中定位" : "已复制");
+        }
+    }
+
+    private static readonly SolidColorBrush CardIdleBg = new(Windows.UI.Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush CardHoverBg = new(Windows.UI.Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush CardIdleBorder = new(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush CardHoverBorder = new(Windows.UI.Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
+
+    private void Row_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Border b)
+        {
+            b.Background = CardHoverBg;
+            b.BorderBrush = CardHoverBorder;
+            if (b.FindName("RowActions") is UIElement actions)
+            {
+                actions.Opacity = 1.0;
+            }
+        }
+    }
+
+    private void Row_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Border b)
+        {
+            b.Background = CardIdleBg;
+            b.BorderBrush = CardIdleBorder;
+            if (b.FindName("RowActions") is UIElement actions && b.DataContext is ClipboardItemVm vm)
+            {
+                actions.Opacity = vm.ActionsIdleOpacity;
+            }
+        }
+    }
+
+    private async void PinItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is long id)
+        {
+            await _http.PostAsync($"/api/clipboard/pin?id={id}", null);
+            await RefreshListAsync();
+        }
+    }
+
+    private async void DeleteItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is long id)
+        {
+            await _http.PostAsync($"/api/clipboard/delete?id={id}", null);
+            await RefreshListAsync();
+        }
+    }
+
+    private void ToggleSettings_Click(object sender, RoutedEventArgs e) => ShowSettings(!_isSettings);
+    private void BackToMain_Click(object sender, RoutedEventArgs e) => ShowSettings(false);
+    private void HideBtn_Click(object sender, RoutedEventArgs e) => HidePopover();
+    private async void OpenMount_Click(object sender, RoutedEventArgs e) => await _http.PostAsync("/api/mount/open", null);
+    private async void RefreshPair_Click(object sender, RoutedEventArgs e)
+    {
+        await _http.PostAsync("/api/pair/refresh", null);
+        await RefreshStatusAsync();
+        ShowToast("已刷新配对码");
+    }
+    private async void ClearUnpinned_Click(object sender, RoutedEventArgs e)
+    {
+        await _http.PostAsync("/api/clipboard/clear", null);
+        await RefreshListAsync();
+        ShowToast("已清空未置顶");
+    }
+    private async void TogglePauseFooter_Click(object sender, RoutedEventArgs e)
+    {
+        await _http.PostAsync("/api/pause/toggle", null);
+        await RefreshStatusAsync();
+    }
+    private async void AutostartToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressToggles) return;
+        await _http.PostAsync("/api/autostart/toggle", null);
+        await RefreshStatusAsync();
+    }
+    private async void PauseToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressToggles) return;
+        await _http.PostAsync("/api/pause/toggle", null);
+        await RefreshStatusAsync();
+    }
+
+    private void MenuOpenPanel_Click(object sender, RoutedEventArgs e) => ShowPopover();
+    private async void MenuOpenMount_Click(object sender, RoutedEventArgs e) => await _http.PostAsync("/api/mount/open", null);
+    private void MenuExit_Click(object sender, RoutedEventArgs e) => _onQuit();
+
+    private static string FormatTime(long ms)
+    {
+        if (ms <= 0) return "";
+        var diff = NowMs() - ms;
+        if (diff < 60_000) return "刚刚";
+        if (diff < 3_600_000) return $"{diff / 60_000} 分钟前";
+        var dt = DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime;
+        return dt.Date == DateTime.Today ? dt.ToString("HH:mm") : dt.ToString("M/d HH:mm");
+    }
+
+    private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private static System.Drawing.Icon CreateTrayIcon()
+    {
+        var icoPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "nearwave.ico");
+        if (System.IO.File.Exists(icoPath))
+        {
+            return new System.Drawing.Icon(icoPath, new System.Drawing.Size(32, 32));
+        }
+        using var bmp = new System.Drawing.Bitmap(32, 32);
+        using (var g = System.Drawing.Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(System.Drawing.Color.Transparent);
+            using var bg = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 10, 132, 255));
+            g.FillEllipse(bg, 2, 2, 28, 28);
+        }
+        return System.Drawing.Icon.FromHandle(bmp.GetHicon());
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hwnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowLong(IntPtr hwnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr hwndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, uint attr, ref uint val, int size);
+
+    [DllImport("user32.dll")]
+    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, out RECT pvParam, uint fWinIni);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    private sealed class RelayCommand(Action execute) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) => execute();
+    }
+
+    private sealed class StatusDto
+    {
+        [JsonPropertyName("deviceId")] public string DeviceID { get; set; } = "";
+        [JsonPropertyName("fingerprint")] public string Fingerprint { get; set; } = "";
+        [JsonPropertyName("pairCode")] public string PairCode { get; set; } = "";
+        [JsonPropertyName("mountDrive")] public string MountDrive { get; set; } = "Z:";
+        [JsonPropertyName("peerConnected")] public bool PeerConnected { get; set; }
+        [JsonPropertyName("peerName")] public string PeerName { get; set; } = "";
+        [JsonPropertyName("paused")] public bool Paused { get; set; }
+        [JsonPropertyName("autostart")] public bool Autostart { get; set; }
+    }
+
+    private sealed class ClipboardItemDto
+    {
+        [JsonPropertyName("id")] public long ID { get; set; }
+        [JsonPropertyName("isPhone")] public bool IsPhone { get; set; }
+        [JsonPropertyName("mime")] public string Mime { get; set; } = "text/plain";
+        [JsonPropertyName("text")] public string Text { get; set; } = "";
+        [JsonPropertyName("sizeBytes")] public long SizeBytes { get; set; }
+        [JsonPropertyName("available")] public bool Available { get; set; } = true;
+        [JsonPropertyName("pinned")] public bool Pinned { get; set; }
+        [JsonPropertyName("updatedAt")] public long UpdatedAt { get; set; }
+    }
+}

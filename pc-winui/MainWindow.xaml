@@ -1,0 +1,459 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="PhoneSync.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tb="using:H.NotifyIcon"
+    xmlns:local="using:PhoneSync"
+    Title="咫尺 · Nearwave">
+
+    <!-- Official Fluent 2 System Backdrop for transient flyouts & popovers -->
+    <Window.SystemBackdrop>
+        <DesktopAcrylicBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootGrid" UseLayoutRounding="True">
+        <!-- Native Win11 Tray Icon + MenuFlyout -->
+        <tb:TaskbarIcon
+            x:Name="TrayIcon"
+            ToolTipText="咫尺 · Nearwave · 局域网无感协同"
+            NoLeftClickDelay="True"
+            ContextMenuMode="PopupMenu">
+            <tb:TaskbarIcon.ContextFlyout>
+                <MenuFlyout Placement="Top">
+                    <MenuFlyoutItem Text="打开面板" Command="{x:Bind OpenPanelCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE8A7;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="打开 Z:\ 手机空间" Command="{x:Bind OpenMountCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE8B7;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="退出 咫尺" Command="{x:Bind ExitCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE7E8;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuFlyout>
+            </tb:TaskbarIcon.ContextFlyout>
+        </tb:TaskbarIcon>
+
+        <!-- Popover Content (strict Fluent 2 8/12/16px rhythm) -->
+        <Grid x:Name="ContentHost">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Grid Grid.Row="0" Padding="16,12,10,10" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Ellipse
+                        x:Name="StatusDot"
+                        Width="8"
+                        Height="8"
+                        Fill="{ThemeResource SystemFillColorNeutralBrush}"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        x:Name="DeviceNameText"
+                        Text="PhoneSync"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                        VerticalAlignment="Center"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        x:Name="ProtocolText"
+                        Text="离线"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button
+                        x:Name="ClipboardBtn"
+                        Click="ClipboardBtn_Click"
+                        Background="#1FFFFFFF"
+                        BorderThickness="0"
+                        CornerRadius="6"
+                        Width="30"
+                        Height="30"
+                        Padding="0"
+                        ToolTipService.ToolTip="剪贴板历史（点击返回 / 刷新）">
+                        <FontIcon Glyph="&#xE77F;" FontSize="13" />
+                    </Button>
+                    <Button
+                        Click="OpenMount_Click"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        CornerRadius="6"
+                        Height="30"
+                        Padding="8,0"
+                        ToolTipService.ToolTip="在资源管理器打开 Z:\ 手机存储">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <FontIcon Glyph="&#xE8B7;" FontSize="12" />
+                            <TextBlock x:Name="MountDriveLabel" Text="Z:" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        x:Name="SettingsBtn"
+                        Click="ToggleSettings_Click"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        CornerRadius="6"
+                        Width="30"
+                        Height="30"
+                        Padding="0"
+                        ToolTipService.ToolTip="配对与设置">
+                        <FontIcon Glyph="&#xE713;" FontSize="14" />
+                    </Button>
+                    <Button
+                        Click="HideBtn_Click"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        CornerRadius="6"
+                        Width="30"
+                        Height="30"
+                        Padding="0"
+                        ToolTipService.ToolTip="收起到托盘 (Esc)">
+                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Bottom" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+            <!-- Main View -->
+            <Grid x:Name="MainView" Grid.Row="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Native AutoSuggestBox (built-in search glyph, clear button, Fluent focus ring) -->
+                <AutoSuggestBox
+                    x:Name="SearchBox"
+                    Grid.Row="0"
+                    Margin="16,12,16,0"
+                    PlaceholderText="搜索剪贴板历史..."
+                    QueryIcon="Find"
+                    TextChanged="SearchBox_TextChanged" />
+
+                <!-- Native SelectorBar (WinUI 3 official Fluent 2 tab selector) -->
+                <SelectorBar
+                    x:Name="SourceBar"
+                    Grid.Row="1"
+                    Margin="12,4,12,4"
+                    SelectionChanged="SourceBar_SelectionChanged">
+                    <SelectorBarItem x:Name="TabAll" Text="全部" Tag="all" IsSelected="True" />
+                    <SelectorBarItem x:Name="TabPhone" Text="手机" Tag="phone" />
+                    <SelectorBarItem x:Name="TabPC" Text="电脑" Tag="pc" />
+                </SelectorBar>
+
+                <!-- Native ListView (official hover, press feedback, keyboard navigation) -->
+                <ListView
+                    x:Name="ClipListView"
+                    Grid.Row="2"
+                    Padding="8,2,8,10"
+                    SelectionMode="None"
+                    IsItemClickEnabled="True"
+                    ScrollViewer.VerticalScrollMode="Enabled"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                    ScrollViewer.IsVerticalRailEnabled="True"
+                    ScrollViewer.IsDeferredScrollingEnabled="False"
+                    ItemClick="ClipListView_ItemClick"
+                    ContainerContentChanging="ClipListView_ContainerContentChanging">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0,3" />
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderThickness" Value="0" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListViewItem">
+                                        <ContentPresenter
+                                            Content="{TemplateBinding Content}"
+                                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                            Margin="{TemplateBinding Padding}" />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:ClipboardItemVm">
+                            <Border
+                                x:Name="CardBorder"
+                                Background="#10FFFFFF"
+                                BorderBrush="#14FFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                PointerEntered="Row_PointerEntered"
+                                PointerExited="Row_PointerExited">
+                                <Grid RowSpacing="5" Background="Transparent">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <StackPanel Grid.Row="0" Spacing="6">
+                                        <!-- Image preview card -->
+                                        <Border
+                                            Visibility="{x:Bind ImageVisibility}"
+                                            CornerRadius="6"
+                                            Background="#18000000"
+                                            HorizontalAlignment="Stretch"
+                                            Padding="4">
+                                            <Grid>
+                                                <Image
+                                                    x:Name="PreviewImage"
+                                                    Stretch="Uniform"
+                                                    MaxHeight="132"
+                                                    HorizontalAlignment="Center" />
+                                                <TextBlock
+                                                    x:Name="ImageFallbackText"
+                                                    Text="{x:Bind ImageFallbackLabel}"
+                                                    Visibility="Collapsed"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    Padding="8,14"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- File ref row (native Windows shell icon) -->
+                                        <StackPanel
+                                            Orientation="Horizontal"
+                                            Spacing="10"
+                                            Visibility="{x:Bind FileVisibility}">
+                                            <Image
+                                                x:Name="FileTypeIcon"
+                                                Width="34"
+                                                Height="34"
+                                                Stretch="Uniform"
+                                                VerticalAlignment="Center" />
+                                            <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    Text="{x:Bind Text}"
+                                                    Style="{StaticResource BodyTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                    MaxLines="1"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    MaxWidth="242" />
+                                                <TextBlock
+                                                    Text="{x:Bind FileMetaLabel}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <!-- Plain text card -->
+                                        <TextBlock
+                                            Visibility="{x:Bind TextVisibility}"
+                                            Text="{x:Bind Text}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                            TextWrapping="Wrap"
+                                            MaxLines="2"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <Grid Grid.Row="1">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <FontIcon
+                                                Glyph="{x:Bind SourceGlyph}"
+                                                Visibility="{x:Bind SourceVisibility}"
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                VerticalAlignment="Center" />
+                                            <TextBlock
+                                                Text="{x:Bind MetaText}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                VerticalAlignment="Center" />
+                                            <TextBlock
+                                                Text="已置顶"
+                                                Visibility="{x:Bind PinnedVisibility}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                FontWeight="SemiBold"
+                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                VerticalAlignment="Center" />
+                                        </StackPanel>
+
+                                        <StackPanel
+                                            x:Name="RowActions"
+                                            Orientation="Horizontal"
+                                            Spacing="2"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Opacity="{x:Bind ActionsIdleOpacity}">
+                                            <Button
+                                                Tag="{x:Bind ID}"
+                                                Click="PinItem_Click"
+                                                Background="Transparent" BorderThickness="0"
+                                                Width="26"
+                                                Height="24"
+                                                Padding="0"
+                                                ToolTipService.ToolTip="置顶 / 取消置顶">
+                                                <FontIcon Glyph="{x:Bind PinGlyph}" FontSize="11" Foreground="{x:Bind PinForeground}" />
+                                            </Button>
+                                            <Button
+                                                Tag="{x:Bind ID}"
+                                                Click="DeleteItem_Click"
+                                                Background="Transparent" BorderThickness="0"
+                                                Width="26"
+                                                Height="24"
+                                                Padding="0"
+                                                ToolTipService.ToolTip="删除">
+                                                <FontIcon Glyph="&#xE74D;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    x:Name="EmptyText"
+                    Grid.Row="2"
+                    Text="暂无剪贴板记录"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed" />
+            </Grid>
+
+            <!-- Settings View (Fluent 2 SettingsCard rhythm) -->
+            <ScrollViewer x:Name="SettingsView" Grid.Row="1" Visibility="Collapsed" Padding="16,12">
+                <StackPanel Spacing="12">
+                    <Border
+                        Background="#10FFFFFF"
+                        BorderBrush="#14FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="16">
+                        <StackPanel Spacing="8">
+                            <!-- Shown when already paired/connected -->
+                            <Grid x:Name="ConnectedCardRow" Visibility="Collapsed">
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ConnectedTitleText" Text="已连接设备" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="已完成 mTLS 1.3 双向认证" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <Button x:Name="ShowPairBtn" Content="绑定新设备" HorizontalAlignment="Right" VerticalAlignment="Center" Click="ShowPairBtn_Click" />
+                            </Grid>
+
+                            <!-- Pairing code section (auto-shown when offline or after clicking 绑定新设备) -->
+                            <StackPanel x:Name="PairCodeSection" Spacing="6">
+                                <Grid>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="一次性配对码" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="新手机首次绑定输入（5 分钟有效）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Button Content="刷新" HorizontalAlignment="Right" VerticalAlignment="Center" Click="RefreshPair_Click" />
+                                </Grid>
+                                <TextBlock
+                                    x:Name="PairCodeText"
+                                    Text="------"
+                                    Style="{StaticResource TitleTextBlockStyle}"
+                                    FontFamily="Consolas"
+                                    CharacterSpacing="120"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    IsTextSelectionEnabled="True" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="#16FFFFFF" Margin="0,2" />
+                            <TextBlock Text="本机 SHA-256 指纹" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock
+                                x:Name="FingerprintText"
+                                Text="-"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                FontFamily="Consolas"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border
+                        Background="#10FFFFFF"
+                        BorderBrush="#14FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="16,12">
+                        <StackPanel Spacing="12">
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="开机自启动" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="登录 Windows 后静默驻留托盘" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutostartToggle" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" Toggled="AutostartToggle_Toggled" />
+                            </Grid>
+                            <Border Height="1" Background="#16FFFFFF" />
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="暂停剪贴板同步" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="临时复制敏感信息时开启" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="PauseToggle" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" Toggled="PauseToggle_Toggled" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Button Content="返回列表" HorizontalAlignment="Right" Click="BackToMain_Click" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Footer -->
+            <Border Grid.Row="2" Height="1" VerticalAlignment="Top" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            <Grid Grid.Row="2" Padding="12,8">
+                <Button Click="TogglePauseFooter_Click" Background="Transparent" BorderThickness="0" Padding="8,4">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Ellipse x:Name="FootDot" Width="6" Height="6" Fill="{ThemeResource SystemFillColorSuccessBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="FootStatusText" Text="实时同步中" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <Button Content="清空未置顶" HorizontalAlignment="Right" Click="ClearUnpinned_Click" Background="Transparent" BorderThickness="0" Padding="8,4" />
+            </Grid>
+
+            <!-- Native Fluent Toast -->
+            <Border
+                x:Name="ToastBorder"
+                Grid.RowSpan="3"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="0,0,0,52"
+                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                Padding="14,6"
+                Opacity="0"
+                IsHitTestVisible="False">
+                <TextBlock
+                    x:Name="ToastText"
+                    Text="已复制"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

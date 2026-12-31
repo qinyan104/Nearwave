@@ -1,0 +1,36 @@
+# Build outputs
+*.exe
+*.db
+*.db-wal
+*.db-shm
+pc/data/
+pc/phonesync.exe
+pc-winui/bin/
+pc-winui/obj/
+*.log
+
+# Runtime caches
+clip_cache/
+icon_cache/
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/build/
+android/app/build/
+*.apk
+*.aab
+
+# Certs / signing keys / secrets
+*.pem
+*.key
+*.crt
+*.jks
+*.keystore
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

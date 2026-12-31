@@ -1,0 +1,324 @@
+package com.hx.phonesync.sync
+
+import com.hx.phonesync.protocol.ProtocolConstants
+import com.hx.phonesync.security.DeviceIdentityManager
+import com.hx.phonesync.security.LocalIdentity
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+data class RemoteClipboardEntry(
+    val id: Long,
+    val isPhone: Boolean,
+    val mime: String,
+    val text: String,
+    val sizeBytes: Long,
+    val pinned: Boolean,
+    val updatedAt: Long
+)
+
+data class PcDrive(
+    val name: String,
+    val path: String
+)
+
+data class PcFsEntry(
+    val name: String,
+    val path: String,
+    val isDir: Boolean,
+    val size: Long,
+    val modTime: Long
+)
+
+/**
+ * mTLS 1.3 HTTPS client for querying PC clipboard history and reading/writing PC disks.
+ * Only works with an already-paired PC certificate pinned via DeviceIdentityManager.
+ */
+class PcRemoteClient(
+    private val identityManager: DeviceIdentityManager,
+    private val localIdentity: LocalIdentity
+) {
+    @Volatile
+    private var cachedClient: OkHttpClient? = null
+
+    private fun client(): OkHttpClient {
+        cachedClient?.let { return it }
+        val pcCert = identityManager.loadTrustedPcCert()
+            ?: throw IllegalStateException("尚未配对电脑")
+        val (ctx, tm) = identityManager.buildPinnedSSLContext(localIdentity, pcCert)
+        return OkHttpClient.Builder()
+            .sslSocketFactory(ctx.socketFactory, tm)
+            .hostnameVerifier { _, _ -> true }
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build().also { cachedClient = it }
+    }
+
+    fun resetClient() {
+        cachedClient = null
+    }
+
+    private fun baseUrl(pcIp: String) = "https://${pcIp.trim()}:${ProtocolConstants.CONTROL_PORT}"
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    fun fetchClipboard(pcIp: String, query: String = "", source: String = "all", limit: Int = 80): Result<List<RemoteClipboardEntry>> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/clipboard?q=${enc(query)}&source=${enc(source)}&limit=$limit"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val body = resp.body?.string().orEmpty()
+                val arr = JSONArray(body)
+                val out = ArrayList<RemoteClipboardEntry>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    out.add(
+                        RemoteClipboardEntry(
+                            id = o.optLong("id"),
+                            isPhone = o.optBoolean("isPhone"),
+                            mime = o.optString("mime", "text/plain"),
+                            text = o.optString("text"),
+                            sizeBytes = o.optLong("sizeBytes"),
+                            pinned = o.optBoolean("pinned"),
+                            updatedAt = o.optLong("updatedAt")
+                        )
+                    )
+                }
+                out
+            }
+        }
+    }
+
+    fun fetchClipboardMediaBytes(pcIp: String, id: Long): Result<ByteArray> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/clipboard/media?id=$id"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                resp.body?.bytes() ?: ByteArray(0)
+            }
+        }
+    }
+
+    fun downloadClipboardMediaToFile(pcIp: String, id: Long, destFile: File, onProgress: (Long, Long) -> Unit = { _, _ -> }): Result<Long> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/clipboard/media?id=$id"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                destFile.parentFile?.mkdirs()
+                val totalLen = resp.body?.contentLength() ?: -1L
+                val input = resp.body?.byteStream() ?: error("empty body")
+                var done = 0L
+                destFile.outputStream().use { out ->
+                    val buf = ByteArray(128 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        onProgress(done, totalLen)
+                    }
+                }
+                done
+            }
+        }
+    }
+
+    fun pinClipboard(pcIp: String, id: Long): Result<Boolean> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/clipboard/pin?id=$id"
+            val req = Request.Builder().url(url).post("".toRequestBody(null)).build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                JSONObject(resp.body?.string().orEmpty()).optBoolean("pinned", false)
+            }
+        }
+    }
+
+    fun deleteClipboard(pcIp: String, id: Long): Result<Unit> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/clipboard/delete?id=$id"
+            val req = Request.Builder().url(url).post("".toRequestBody(null)).build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            }
+        }
+    }
+
+    fun listDrives(pcIp: String): Result<List<PcDrive>> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/fs/drives"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                val out = ArrayList<PcDrive>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    out.add(PcDrive(o.optString("name"), o.optString("path")))
+                }
+                out
+            }
+        }
+    }
+
+    fun listDir(pcIp: String, path: String): Result<List<PcFsEntry>> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/fs/list?path=${enc(path)}"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.body?.string().orEmpty()}")
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                val out = ArrayList<PcFsEntry>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    out.add(
+                        PcFsEntry(
+                            name = o.optString("name"),
+                            path = o.optString("path"),
+                            isDir = o.optBoolean("isDir"),
+                            size = o.optLong("size"),
+                            modTime = o.optLong("modTime")
+                        )
+                    )
+                }
+                out
+            }
+        }
+    }
+
+    fun downloadFile(
+        pcIp: String,
+        remotePath: String,
+        destFile: File,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): Result<Long> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/fs/file?path=${enc(remotePath)}"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                destFile.parentFile?.mkdirs()
+                val totalLen = resp.body?.contentLength() ?: -1L
+                val input = resp.body?.byteStream() ?: error("empty body")
+                var total = 0L
+                var lastEmit = 0L
+                destFile.outputStream().use { out ->
+                    val buf = ByteArray(128 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit >= 120L) {
+                            lastEmit = now
+                            onProgress(total, totalLen)
+                        }
+                    }
+                }
+                onProgress(total, totalLen)
+                total
+            }
+        }
+    }
+
+    fun uploadFile(
+        pcIp: String,
+        remotePath: String,
+        localFile: File,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): Result<Long> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/fs/file?path=${enc(remotePath)}"
+            val len = localFile.length()
+            val body = streamingBody(len, { localFile.inputStream() }, onProgress)
+            val req = Request.Builder().url(url).put(body).build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.body?.string().orEmpty()}")
+                len
+            }
+        }
+    }
+
+    /**
+     * Streams any InputStream directly over mTLS 1.3 to PC's quick-drop folder
+     * without copying large files into cacheDir first.
+     */
+    fun quickDropStream(
+        pcIp: String,
+        fileName: String,
+        contentLength: Long,
+        openStream: () -> InputStream,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): Result<Long> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/drop?name=${enc(fileName)}"
+            var transferred = 0L
+            val body = streamingBody(contentLength, openStream) { done, total ->
+                transferred = done
+                onProgress(done, total)
+            }
+            val req = Request.Builder().url(url).put(body).build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.body?.string().orEmpty()}")
+                transferred
+            }
+        }
+    }
+
+    private fun streamingBody(
+        contentLength: Long,
+        openStream: () -> InputStream,
+        onProgress: (Long, Long) -> Unit
+    ): RequestBody = object : RequestBody() {
+        override fun contentType(): MediaType = "application/octet-stream".toMediaType()
+        override fun contentLength(): Long = if (contentLength >= 0L) contentLength else -1L
+        override fun writeTo(sink: BufferedSink) {
+            openStream().use { ins ->
+                val buf = ByteArray(128 * 1024)
+                var done = 0L
+                var lastEmit = 0L
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n <= 0) break
+                    sink.write(buf, 0, n)
+                    done += n
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmit >= 120L) {
+                        lastEmit = now
+                        onProgress(done, contentLength)
+                    }
+                }
+                onProgress(done, contentLength)
+            }
+        }
+    }
+
+    fun mkdir(pcIp: String, remotePath: String): Result<Unit> {
+        return runCatching {
+            val json = JSONObject().put("path", remotePath).toString()
+            val req = Request.Builder()
+                .url("${baseUrl(pcIp)}/api/v1/fs/mkdir")
+                .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.body?.string().orEmpty()}")
+            }
+        }
+    }
+}
