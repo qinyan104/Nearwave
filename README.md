@@ -18,42 +18,59 @@
 
 > **Windows 11 与 Android 局域网 / 热点无感协同工具** —— 基于 Go（`mTLS 1.3`）、原生 WinUI 3、WinFsp 与 Jetpack Compose（MIUIX / HyperOS 风格）。
 
-<!-- 截图占位，后续补充脱敏截图
-![PC 托盘面板](docs/pc-popover.png)
-![Android 首页](docs/android-home.png)
--->
+## 界面预览
 
-## 核心特性
+### Windows 11 原生托盘面板（WinUI 3 + DesktopAcrylicBackdrop）
 
-- **零云端、端到端双向加密（`mTLS 1.3`）**：通过一次性 6 位配对码（5 分钟有效）交换 ECDSA P-256 设备证书，绑定后长期自动互信。
-- **丰富的跨端剪贴板**：
-  - 支持文本、文件路径引用（`CF_HDROP`，零内存拷贝）以及截图/浏览器复制图片（`CF_DIB` 无损转 PNG 落盘）。
-  - SQLite 历史记录，支持 SHA-256 去重、搜索、置顶、失效/离线文件提示以及自动 LRU 缓存清理。
-  - 防回环守卫（Loop Guard），避免双端复制来回弹乒乓球。
-- **兼容 Android 17+ 的双模式剪贴板**：
-  - **标准模式（免 Root / 免 Xposed）**：桌面小组件、下拉快捷磁贴、系统分享菜单。
-  - **可选 LSPosed 模式**：只读后台剪贴板广播，**无需授予 Root 权限**，可在设置页即时暂停/开启。
-- **双向文件浏览与 `Z:\` 虚拟盘挂载**：
-  - 通过 WinFsp + rclone 将手机存储挂载为 Windows 原生 `Z:\手机存储`（无线局域网实测约 **70 MB/s**）；`Z:\最近拍摄`、`Z:\常用文件` 为本机混合缓存目录。
-  - 手机端可浏览、上传、下载电脑磁盘及新建文件夹。
-  - **最小权限安全策略**：双端均已禁用远端文件删除（`403 Forbidden`），防止误删。
-- **智能局域网发现**：
-  - 手机热点下自动探测默认网关并带指数退避重连。
-  - 家里 Wi-Fi 环境下支持按需 UDP `:48194` 发现（PC 仅向已配对设备单播应答，静默不广播骚扰）。
-- **双端原生质感**：
-  - **Windows 端**：原生 WinUI 3 托盘面板（`DesktopAcrylicBackdrop` 亚克力背景、原生资源管理器文件图标 `SHGetFileInfoW`、等比完整图片预览 + `DecodePixelHeight` 省内存）。
-  - **Android 端**：基于 **MIUIX `0.9.5`**（`GlassTopAppBar` 渐进毛玻璃、`ThemeController` + Monet 动态取色、可选悬浮底栏）。
+| 剪贴板历史 & 图片预览 | `mTLS 1.3` 双向认证 & 设置 |
+| :---: | :---: |
+| <img src="docs/pc-clipboard.png" width="380" alt="PC 托盘剪贴板历史" /> | <img src="docs/pc-settings.png" width="380" alt="PC 托盘认证与设置" /> |
+
+### `Z:\` 混合虚拟盘（WinFsp + rclone）
+
+<p align="center">
+  <img src="docs/z-drive.png" width="760" alt="Windows 资源管理器 Z 盘挂载" />
+</p>
+
+### Android 端（MIUIX `0.9.5` / HyperOS 风格）
+
+| 电脑磁盘浏览（C:\ / D:\） | LSPosed 无感同步 & 主题设置 |
+| :---: | :---: |
+| <img src="docs/android-files.png" width="270" alt="Android 电脑文件浏览" /> | <img src="docs/android-settings.png" width="270" alt="Android 设置页" /> |
+
+## 为什么选择 Nearwave？（核心优势与差异化）
+
+大多数局域网互传工具只解决了「发一个文件」或「发一段文字」，而 **Nearwave（咫尺）** 把 Windows 11 和 Android 往「像同一台设备」的方向做深：
+
+1. **真·原生 `Z:\` 虚拟盘，不只是「上传 / 下载」**
+   - 通过 WinFsp + rclone 将手机存储直接挂载为 Windows 原生 `Z:\手机存储`（无线局域网实测约 **70 MB/s**）；`Z:\最近拍摄`、`Z:\常用文件` 为本机混合缓存目录。
+   - 直接在资源管理器里拖拽、看图、剪视频，不用在浏览器和下载目录之间反复倒腾。
+2. **为剪贴板重度用户设计（不止同步纯文本）**
+   - 同时支持文本、文件路径引用（`CF_HDROP`，零内存拷贝）以及截图/浏览器复制图片（`CF_DIB` 无损转 PNG 落盘）。
+   - 自带 SQLite 历史、SHA-256 去重、搜索、置顶、失效/离线文件提示、LRU 自动清理（200 MB / 30 天）与 `3000 ms` 防回环守卫。
+3. **兼容 Android 17+ 的双模剪贴板方案**
+   - **标准模式（免 Root / 免 Xposed）**：桌面小组件、下拉快捷磁贴、系统分享菜单。
+   - **可选 LSPosed 模式**：只读后台剪贴板广播，**无需授予 Root / KSU 权限**，设置页可即时启停。
+4. **零云端 + 最小权限安全设计**
+   - 不是“局域网里谁都能连”的裸奔工具：强制 **`mTLS 1.3` 双向证书认证** + 6 位一次性配对码（5 分钟有效）+ **双端禁用远端文件删除（`DELETE` 固定返回 `403 Forbidden`）**，从协议层杜绝误删和未授权访问。
+   - 自动跳过 `Z:\` 递归挂载，过滤隐藏目录与系统文件。
+5. **双端原生质感，告别“跨平台凑合感”**
+   - Windows 端采用原生 **WinUI 3** 托盘面板（`DesktopAcrylicBackdrop` 亚克力背景、`SHGetFileInfoW` 原生文件图标、`DecodePixelHeight` 等比省内存预览）。
+   - Android 端采用 **MIUIX `0.9.5`**（`GlassTopAppBar` 渐进毛玻璃、`ThemeController` + Monet 动态取色、可选悬浮底栏）。
+6. **坦诚边界**：当前专注于打磨 **Windows 11 + Android** 深度协同。如果你需要 macOS / iOS / Linux 跨平台互传，推荐搭配使用 LocalSend 或 KDE Connect。
 
 ## 与同类工具对比
 
-| 特性 | **Nearwave（咫尺）** | KDE Connect | LocalSend |
-| :--- | :---: | :---: | :---: |
-| Windows 原生 `Z:\` 虚拟盘挂载（WinFsp） | ✅ | 部分（SFTP） | ❌ |
-| 可搜索剪贴板历史 + 截图/文件引用 | ✅ | 基础文本 | ❌ |
-| Android 17 后台无感剪贴板（LSPosed 只读） | ✅（可选） | 受限 | ❌ |
-| `mTLS 1.3` + 6 位配对 + 双端禁用远端删除 | ✅ | TLS | TLS（无配对） |
-| 原生 WinUI 3 + HyperOS/MIUIX 界面 | ✅ | Qt / Views | Flutter |
-| 跨平台（Linux / macOS / iOS） | 暂不支持（Win + Android） | ✅ | ✅ |
+| 维度 | **Nearwave（咫尺）** | KDE Connect | LocalSend | Windows 连接至手机 |
+| :--- | :---: | :---: | :---: | :---: |
+| Windows 原生 `Z:\` 虚拟盘（WinFsp + 混合缓存） | **✅ 原生挂载（~70 MB/s）** | ⚠️ 部分（SFTP） | ❌ | ❌ |
+| 可搜索剪贴板历史 + 截图/文件引用 | **✅ SQLite + PNG + `CF_HDROP`** | ⚠️ 仅基础文本 | ❌ | ⚠️ 依赖云端/系统限制 |
+| Android 17+ 后台无感剪贴板 | **✅ 可选只读 LSPosed（免 Root）** | ⚠️ 受系统限制 | ❌ | ⚠️ 限指定机型/系统 |
+| 零云端 + 双向证书鉴权 | **✅ `mTLS 1.3` + 6 位配对码** | ⚠️ TLS | ⚠️ TLS（无配对） | ❌ 依赖微软云账号 |
+| 防误删最小权限策略（禁用远端 `DELETE`） | **✅ 双端 `403 Forbidden`** | ❌ | — | — |
+| 热点网关自动重连 + 静默单播发现 | **✅ 指数退避 + 仅应答已配对设备** | ⚠️ mDNS 广播 | ⚠️ 组播发现 | ❌ |
+| 界面质感 | **WinUI 3 + MIUIX `0.9.5`** | Qt / Views | Flutter | 原生（偏重） |
+| 跨平台（Linux / macOS / iOS） | 暂不支持（聚焦 Win + Android） | ✅ | ✅ | 仅 Win + Android/iOS |
 
 ## 快速开始
 
@@ -100,7 +117,7 @@ flowchart LR
         SVC <--> FS
     end
 
-    GO <-->|"mTLS 1.3 (:48191 / :48193 Pair)<br/>UDP :48194 Unicast Discovery"| SVC
+    GO <-->|"mTLS 1.3 (PC :48190 / Android :48191)<br/>TLS Pair :48193 · UDP :48194 Unicast"| SVC
 ```
 
 ```text
@@ -130,6 +147,16 @@ dotnet build pc-winui/PhoneSync.csproj -c Release -r win-x64
 cd android
 gradle assembleDebug
 ```
+
+## Star History
+
+<a href="https://star-history.com/#qinyan104/Nearwave&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=qinyan104/Nearwave&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=qinyan104/Nearwave&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=qinyan104/Nearwave&type=Date" />
+  </picture>
+</a>
 
 ## 开源协议
 

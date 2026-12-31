@@ -18,31 +18,48 @@
 
 > **LAN / Hotspot Cross-Device Sync between Windows 11 and Android** — built with Go (`mTLS 1.3`), native WinUI 3, WinFsp, and Jetpack Compose (MIUIX / HyperOS style).
 
-<!-- Screenshots coming soon
-![PC Tray Popover](docs/pc-popover.png)
-![Android Home](docs/android-home.png)
--->
+## Screenshots
 
-## Features
+### Windows 11 Native Tray Popover (WinUI 3 + DesktopAcrylicBackdrop)
 
-- **Zero-cloud, end-to-end encrypted (`mTLS 1.3`)**: ECDSA P-256 device certificates exchanged once via a 6-digit pairing code (5-minute TTL).
-- **Rich Cross-Device Clipboard**:
-  - Syncs text, file references (`CF_HDROP`, zero RAM overhead), and raw screenshots / browser-copied images (`CF_DIB` → PNG).
-  - SQLite history with SHA-256 deduplication, search, pinning, offline/moved file detection, and automatic LRU cache pruning.
-  - Loop-guard protection prevents ping-pong echoing when copying across devices.
-- **Android 17+ Friendly Clipboard Modes**:
-  - **Standard Mode (no root/Xposed)**: Home screen widgets, Quick Settings tile, and system Share Sheet.
-  - **Optional LSPosed Mode**: Read-only background clipboard broadcast without requiring root permissions, toggleable instantly in Settings.
-- **Bidirectional File Access & Virtual `Z:\` Drive**:
-  - Mounts your phone storage as `Z:\手机存储` on Windows via WinFsp + rclone (~70 MB/s sustained on local Wi-Fi).
-  - Browse, upload, download, and create folders on PC drives from Android.
-  - **Safety by design**: Remote file deletion (`DELETE`) is intentionally disabled (`403 Forbidden`) on both ends.
-- **Smart Local Discovery**:
-  - Hotspot gateway auto-reconnect with exponential backoff.
-  - Quiet on-demand UDP `:48194` discovery for home Wi-Fi (replies unicast only to paired device IDs).
-- **Native Look & Feel**:
-  - **Windows**: Native WinUI 3 tray popover with `DesktopAcrylicBackdrop`, native Explorer file icons (`SHGetFileInfoW`), and aspect-preserving image thumbnails (`DecodePixelHeight`).
-  - **Android**: Built with MIUIX `0.9.5` (`GlassTopAppBar` progressive blur, `ThemeController` + Monet dynamic color, optional `FloatingNavigationBar`).
+| Clipboard History & Image Preview | `mTLS 1.3` Mutual Auth & Settings |
+| :---: | :---: |
+| <img src="docs/pc-clipboard.png" width="380" alt="PC Tray Clipboard History" /> | <img src="docs/pc-settings.png" width="380" alt="PC Tray mTLS Settings" /> |
+
+### Hybrid `Z:\` Virtual Drive (WinFsp + rclone)
+
+<p align="center">
+  <img src="docs/z-drive.png" width="760" alt="Windows Explorer Z Drive Mount" />
+</p>
+
+### Android Client (MIUIX `0.9.5` / HyperOS Style)
+
+| Browse PC Drives (C:\ / D:\) | Optional LSPosed Sync & Theme Settings |
+| :---: | :---: |
+| <img src="docs/android-files.png" width="270" alt="Android PC Files Browser" /> | <img src="docs/android-settings.png" width="270" alt="Android Settings" /> |
+
+## Why Nearwave? (Key Differentiators)
+
+Most LAN transfer tools stop at "send a file" or "send a snippet." **Nearwave** focuses deeply on making Windows 11 and Android feel like one cohesive workspace:
+
+1. **Native `Z:\` Virtual Drive, not just upload/download** — Mounts phone storage directly into Windows Explorer via WinFsp + rclone (~**70 MB/s** sustained on local Wi-Fi), alongside hybrid cache folders (`Z:\最近拍摄`, `Z:\常用文件`).
+2. **Power-user Clipboard Sync** — Handles text, file references (`CF_HDROP`, zero RAM copy), and raw screenshots / browser-copied images (`CF_DIB` → lossless PNG) with SQLite history, SHA-256 dedup, search, pinning, offline file indicators, LRU pruning (200 MB / 30d), and a `3000 ms` loop guard.
+3. **Android 17+ Friendly Dual Modes** — Works out-of-the-box without root/Xposed via Widgets, Quick Settings tile, and Share Sheet. Power users can enable the **optional read-only LSPosed hook** (no root/KSU grant required) with an instant in-app toggle.
+4. **Zero-Cloud & Least-Privilege Security** — Enforces **`mTLS 1.3` mutual certificate auth** with a 6-digit pairing code (5-min TTL) and **disables remote file deletion (`DELETE` → `403 Forbidden`)** on both ends to prevent accidental data loss.
+5. **Native Look & Feel** — WinUI 3 acrylic tray popover on Windows (`SHGetFileInfoW` icons + aspect-preserving previews) and MIUIX `0.9.5` on Android (`GlassTopAppBar`, Monet dynamic color, optional floating navigation bar).
+6. **Honest Scope** — Purpose-built for **Windows 11 + Android**. If you need macOS / iOS / Linux support, pair with LocalSend or KDE Connect.
+
+## Comparison
+
+| Feature | **Nearwave (咫尺)** | KDE Connect | LocalSend | Windows Phone Link |
+| :--- | :---: | :---: | :---: | :---: |
+| Native Windows `Z:\` Drive (WinFsp) | **✅ (~70 MB/s)** | ⚠️ Partial (SFTP) | ❌ | ❌ |
+| Searchable Clipboard History + Images/Files | **✅ SQLite + PNG + `CF_HDROP`** | ⚠️ Text only | ❌ | ⚠️ Cloud/OS limited |
+| Android 17+ Background Clipboard | **✅ Optional read-only LSPosed** | ⚠️ Restricted | ❌ | ⚠️ Device limited |
+| Zero-Cloud Mutual Auth | **✅ `mTLS 1.3` + 6-digit code** | ⚠️ TLS | ⚠️ TLS (no pairing) | ❌ Microsoft Account |
+| Least-Privilege (Remote `DELETE` Disabled) | **✅ Both ends `403 Forbidden`** | ❌ | — | — |
+| Hotspot Auto-Reconnect & Quiet Discovery | **✅ Backoff + Unicast only** | ⚠️ mDNS broadcast | ⚠️ Multicast | ❌ |
+| Cross-Platform (Linux / macOS / iOS) | Win + Android focused | ✅ | ✅ | Win + Android/iOS |
 
 ## Quick Start
 
@@ -74,7 +91,7 @@ flowchart LR
         SVC <--> FS
     end
 
-    GO <-->|"mTLS 1.3 (:48191 / :48193 Pair)<br/>UDP :48194 Unicast Discovery"| SVC
+    GO <-->|"mTLS 1.3 (PC :48190 / Android :48191)<br/>TLS Pair :48193 · UDP :48194 Unicast"| SVC
 ```
 
 ```text
@@ -84,6 +101,16 @@ flowchart LR
 ├── docs/           # Icon & README assets
 └── PROTOCOL.md     # Wire protocol specification
 ```
+
+## Star History
+
+<a href="https://star-history.com/#qinyan104/Nearwave&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=qinyan104/Nearwave&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=qinyan104/Nearwave&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=qinyan104/Nearwave&type=Date" />
+  </picture>
+</a>
 
 ## License
 
