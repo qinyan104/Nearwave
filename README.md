@@ -124,9 +124,11 @@ flowchart LR
 ├── pc/             # Go 无头守护进程（mTLS 1.3、SQLite、Win32 剪贴板、混合 WebDAV、UDP 发现）
 ├── pc-winui/       # Windows 11 原生 WinUI 3 托盘壳（通过 127.0.0.1:48195 与 pc/ 通信）
 ├── android/        # Kotlin + Jetpack Compose（MIUIX 0.9.5）客户端 + 可选 LSPosed 模块
-├── docs/           # 图标与 README 演示图资源
+├── docs/           # 图标、设计决策文档（DESIGN.md）与演示图资源
 └── PROTOCOL.md     # 通信协议说明
 ```
+
+> 想了解项目初衷、为什么这么设计、以及明确不做什么，请阅读 [设计理念与架构决策（DESIGN.md）](docs/DESIGN.md)。
 
 ## 从源码构建
 

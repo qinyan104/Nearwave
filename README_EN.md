@@ -98,9 +98,11 @@ flowchart LR
 ├── pc/             # Headless Go daemon (mTLS 1.3, SQLite, Win32 clipboard, hybrid WebDAV, UDP discovery)
 ├── pc-winui/       # Native Windows 11 WinUI 3 tray popover (communicates with pc/ over 127.0.0.1:48195)
 ├── android/        # Kotlin + Jetpack Compose (MIUIX 0.9.5) client + optional LSPosed hook
-├── docs/           # Icon & README assets
+├── docs/           # Icon, design rationale (DESIGN.md), and README assets
 └── PROTOCOL.md     # Wire protocol specification
 ```
+
+> For design rationale, trade-offs, and explicit non-goals, see [docs/DESIGN.md](docs/DESIGN.md) (Chinese).
 
 ## Star History
 
