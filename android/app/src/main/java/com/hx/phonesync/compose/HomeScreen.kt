@@ -63,8 +63,8 @@ fun HomeScreen(
     onPushNow: () -> Unit,
     onDisconnect: () -> Unit,
     onReconnect: () -> Unit,
-    onDiscoverReconnect: () -> Unit,
     onBatchSync: () -> Unit,
+    onScanQr: () -> Unit,
     onOpenPairDialog: () -> Unit,
     onUnpair: () -> Unit,
     onOpenFiles: () -> Unit,
@@ -201,8 +201,8 @@ fun HomeScreen(
                                     }
                                     paired -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         TextButton(
-                                            text = "发现重连",
-                                            onClick = onDiscoverReconnect,
+                                            text = "立即重连",
+                                            onClick = onReconnect,
                                             colors = ButtonDefaults.textButtonColorsPrimary(),
                                             modifier = Modifier.weight(1.3f)
                                         )
@@ -215,7 +215,7 @@ fun HomeScreen(
                                     else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         TextButton(
                                             text = "扫码配对电脑",
-                                            onClick = onOpenPairDialog,
+                                            onClick = onScanQr,
                                             colors = ButtonDefaults.textButtonColorsPrimary(),
                                             modifier = Modifier.weight(1.4f)
                                         )

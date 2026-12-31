@@ -94,13 +94,6 @@ fun SettingsScreen(
                             summary = if (pcIp.isNotEmpty()) "当前：$pcIp" else "未配置电脑 IP",
                             onClick = onEditPcIp
                         )
-                        if (pcIp.isNotEmpty()) {
-                            ArrowPreference(
-                                title = "解除电脑配对",
-                                summary = "清除本地信任证书并停止后台同步",
-                                onClick = onUnpair
-                            )
-                        }
                         SwitchPreference(
                             title = "LSPosed 无感同步",
                             summary = if (xposedEnabled) "即时生效，无需 KSU Root 授权" else "已暂停（仅小组件 / 磁贴 / 分享）",
@@ -111,11 +104,6 @@ fun SettingsScreen(
                             title = "通知与媒体权限",
                             summary = "用于后台同步状态、快传进度与相册监听",
                             onClick = onRequestPermissions
-                        )
-                        ArrowPreference(
-                            title = "桌面小组件",
-                            summary = "长按桌面搜索 咫尺 / Nearwave 一键推送",
-                            onClick = onWidgetHint
                         )
                     }
 
@@ -136,7 +124,7 @@ fun SettingsScreen(
                             title = "关于 咫尺",
                             summary = "Nearwave · 版本、设备信息与安全策略",
                             endActions = {
-                                Text("0.2.0", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
+                                Text("0.2.2", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
                             },
                             onClick = onOpenAbout
                         )

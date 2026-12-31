@@ -666,14 +666,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun doReconnect() {
-        if (pcIp.isEmpty()) {
+        val saved = pcIp.ifBlank { getSharedPreferences("phonesync", MODE_PRIVATE).getString("pc_ip", "").orEmpty() }
+        if (saved.isEmpty()) {
             showPairDialog = true
             return
         }
         manualDisconnect = false
-        getSharedPreferences("phonesync", MODE_PRIVATE).edit().putBoolean("manual_disconnect", false).apply()
-        startSyncService(pcIp)
-        toast("正在重连 $pcIp")
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+        prefs.edit().putBoolean("manual_disconnect", false).apply()
+        // 1. Connect straight to the known IP immediately (no waiting for UDP discovery).
+        startSyncService(saved)
+        toast("正在直连 $saved...")
+        // 2. Quietly check in the background in case the PC's DHCP IP changed.
+        io.execute {
+            val foundIp = LanDiscoveryClient.discoverPcIp(localIdentity.deviceId)
+            if (foundIp != null && foundIp != saved && !manualDisconnect) {
+                runOnUiThread {
+                    prefs.edit().putString("pc_ip", foundIp).apply()
+                    pcIp = foundIp
+                    remoteClient.resetClient()
+                    startSyncService(foundIp)
+                    toast("检测到电脑新 IP：$foundIp，已自动切换")
+                }
+            }
+        }
     }
 
     private fun doUnpair() {

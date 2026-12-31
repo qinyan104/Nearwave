@@ -186,6 +186,25 @@ fun PhoneSyncApp(
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
+    // Shared offline ZXing QR scanner launcher (usable directly from HomeScreen and Pair dialog)
+    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents ?: return@rememberLauncherForActivityResult
+        val parsed = PairUriParser.parse(raw)
+        if (parsed == null) {
+            Toast.makeText(context, "未识别到有效的咫尺配对二维码", Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        onPair(parsed.ip, parsed.code, parsed.fingerprintPrefix, onDismissPairDialog)
+    }
+    val launchQrScan: () -> Unit = {
+        val opts = ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt("扫描电脑托盘面板中的配对二维码")
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+        qrLauncher.launch(opts)
+    }
+
     val systemDark = isSystemInDarkTheme()
     val isDark = when (colorMode) {
         1 -> false
@@ -280,8 +299,8 @@ fun PhoneSyncApp(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onReconnect()
                         },
-                        onDiscoverReconnect = onDiscoverReconnect,
                         onBatchSync = onBatchSync,
+                        onScanQr = launchQrScan,
                         onOpenPairDialog = onEditPcIp,
                         onUnpair = { showUnpairConfirm = true },
                         onOpenFiles = { onSelectTab(AppTab.FILES) },
@@ -447,18 +466,6 @@ fun PhoneSyncApp(
         var ipInput by remember(pcIp, showPairDialog) { mutableStateOf(pcIp) }
         var codeInput by remember(showPairDialog) { mutableStateOf("") }
         var fpPrefixInput by remember(showPairDialog) { mutableStateOf("") }
-        val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-            val raw = result.contents ?: return@rememberLauncherForActivityResult
-            val parsed = PairUriParser.parse(raw)
-            if (parsed == null) {
-                Toast.makeText(context, "未识别到有效的咫尺配对二维码", Toast.LENGTH_SHORT).show()
-                return@rememberLauncherForActivityResult
-            }
-            ipInput = parsed.ip
-            codeInput = parsed.code
-            fpPrefixInput = parsed.fingerprintPrefix
-            onPair(parsed.ip, parsed.code, parsed.fingerprintPrefix, onDismissPairDialog)
-        }
         OverlayDialog(
             show = showPairDialog,
             title = "电脑 IP 与重新配对",
@@ -470,14 +477,7 @@ fun PhoneSyncApp(
                     TextButton(
                         text = "扫码配对",
                         colors = ButtonDefaults.textButtonColorsPrimary(),
-                        onClick = {
-                            val opts = ScanOptions()
-                                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                .setPrompt("扫描电脑托盘面板中的配对二维码")
-                                .setBeepEnabled(false)
-                                .setOrientationLocked(false)
-                            qrLauncher.launch(opts)
-                        },
+                        onClick = launchQrScan,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
