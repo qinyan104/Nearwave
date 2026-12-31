@@ -363,22 +363,55 @@
                             </Grid>
 
                             <!-- Pairing code section (auto-shown when offline or after clicking 绑定新设备) -->
-                            <StackPanel x:Name="PairCodeSection" Spacing="6">
+                            <StackPanel x:Name="PairCodeSection" Spacing="10">
                                 <Grid>
                                     <StackPanel Spacing="2">
-                                        <TextBlock Text="一次性配对码" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Text="新手机首次绑定输入（5 分钟有效）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="扫码或输入配对码" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="手机扫码免输 IP（5 分钟有效）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
                                     <Button Content="刷新" HorizontalAlignment="Right" VerticalAlignment="Center" Click="RefreshPair_Click" />
                                 </Grid>
-                                <TextBlock
-                                    x:Name="PairCodeText"
-                                    Text="------"
-                                    Style="{StaticResource TitleTextBlockStyle}"
-                                    FontFamily="Consolas"
-                                    CharacterSpacing="120"
-                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                    IsTextSelectionEnabled="True" />
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border
+                                        Grid.Column="0"
+                                        Background="White"
+                                        CornerRadius="8"
+                                        Padding="6"
+                                        VerticalAlignment="Center">
+                                        <Image
+                                            x:Name="PairQrImage"
+                                            Width="104"
+                                            Height="104"
+                                            Stretch="Uniform" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+                                        <TextBlock
+                                            x:Name="PairCodeText"
+                                            Text="------"
+                                            Style="{StaticResource TitleTextBlockStyle}"
+                                            FontFamily="Consolas"
+                                            CharacterSpacing="120"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            IsTextSelectionEnabled="True" />
+                                        <TextBlock
+                                            x:Name="PairIpText"
+                                            Text="IP: -"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            FontFamily="Consolas"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            TextTrimming="CharacterEllipsis"
+                                            IsTextSelectionEnabled="True" />
+                                        <Button
+                                            Content="复制配对链接"
+                                            Padding="10,4"
+                                            FontSize="12"
+                                            Click="CopyPairUri_Click" />
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
 
                             <Border Height="1" Background="#16FFFFFF" Margin="0,2" />

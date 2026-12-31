@@ -17,10 +17,10 @@
 - [x] Tag-triggered Release workflow (`.github/workflows/release.yml`: Windows portable zip + optional Android debug APK)
 - [x] Gradle wrapper (`gradlew` / `gradlew.bat`) for one-command Android builds
 - [x] Reproducible PC clipboard hot-path benchmark suite (`scripts/bench.ps1`, `pc/internal/clipboard/bench_test.go`)
+- [x] QR code pairing (`nearwave://pair?...`, Go `/api/pair/qr.png`, WinUI 3 QR card + copy link, Android ZXing offline scanner + paste link)
 
 ## Next
 - [ ] Switch Android Release job to signed release APK (once keystore secrets are configured)
-- [ ] QR code pairing (PC tray displays QR with LAN IP + port + 6-digit code; Android scans to pair)
 - [ ] End-to-end Wi-Fi / hotspot file transfer & latency benchmark script (vs SFTP/SMB)
 - [ ] Resumable large-file transfer queue & progress UI
 - [ ] Optional notification mirror / OTP code quick-copy (opt-in, least-privilege)

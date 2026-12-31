@@ -1,8 +1,12 @@
 package com.hx.phonesync.compose
 
 import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -42,9 +46,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.hx.phonesync.protocol.PairUriParser
 import com.hx.phonesync.sync.PcDrive
 import com.hx.phonesync.sync.PcFsEntry
 import com.hx.phonesync.sync.RemoteClipboardEntry
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
@@ -423,13 +430,55 @@ fun PhoneSyncApp(
         // Pair / Reconnect Dialog
         var ipInput by remember(pcIp, showPairDialog) { mutableStateOf(pcIp) }
         var codeInput by remember(showPairDialog) { mutableStateOf("") }
+        val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+            val raw = result.contents ?: return@rememberLauncherForActivityResult
+            val parsed = PairUriParser.parse(raw)
+            if (parsed == null) {
+                Toast.makeText(context, "未识别到有效的咫尺配对二维码", Toast.LENGTH_SHORT).show()
+                return@rememberLauncherForActivityResult
+            }
+            ipInput = parsed.ip
+            codeInput = parsed.code
+            onPair(parsed.ip, parsed.code, onDismissPairDialog)
+        }
         OverlayDialog(
             show = showPairDialog,
             title = "电脑 IP 与重新配对",
-            summary = "仅填写 IP 可直接重连；填写 6 位配对码可重新建立双向信任",
+            summary = "可扫码自动配对，或手动填写 IP 与 6 位配对码",
             onDismissRequest = onDismissPairDialog
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        text = "扫码配对",
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        onClick = {
+                            val opts = ScanOptions()
+                                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                .setPrompt("扫描电脑托盘面板中的配对二维码")
+                                .setBeepEnabled(false)
+                                .setOrientationLocked(false)
+                            qrLauncher.launch(opts)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "粘贴链接",
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                            val parsed = PairUriParser.parse(clipText)
+                            if (parsed == null) {
+                                Toast.makeText(context, "剪贴板中没有有效的配对链接", Toast.LENGTH_SHORT).show()
+                            } else {
+                                ipInput = parsed.ip
+                                codeInput = parsed.code
+                                Toast.makeText(context, "已填入 IP 与配对码", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 TextField(
                     value = ipInput,
                     onValueChange = { ipInput = it },

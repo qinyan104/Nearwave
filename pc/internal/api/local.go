@@ -26,6 +26,8 @@ type StatusResponse struct {
 	DeviceName    string `json:"deviceName"`
 	Fingerprint   string `json:"fingerprint"`
 	PairCode      string `json:"pairCode"`
+	PairIP        string `json:"pairIP"`
+	PairURI       string `json:"pairURI"`
 	MountDrive    string `json:"mountDrive"`
 	MountMode     string `json:"mountMode"`
 	PeerConnected bool   `json:"peerConnected"`
@@ -72,11 +74,19 @@ func NewLocalHandler(
 		if mode == "none" {
 			mode = "挂载中"
 		}
+		pairCode := srv.PairingCode()
+		pairIP := ""
+		if ips := LocalPrivateIPv4s(); len(ips) > 0 {
+			pairIP = ips[0]
+		}
+		pairURI := BuildPairURI(pairIP, DefaultPairPort, pairCode, id.Fingerprint)
 		writeJSON(w, http.StatusOK, StatusResponse{
 			DeviceID:      id.DeviceID,
 			DeviceName:    deviceName,
 			Fingerprint:   id.Fingerprint,
-			PairCode:      srv.PairingCode(),
+			PairCode:      pairCode,
+			PairIP:        pairIP,
+			PairURI:       pairURI,
 			MountDrive:    cfg.MountDrive,
 			MountMode:     mode,
 			PeerConnected: connected,
@@ -262,7 +272,39 @@ func NewLocalHandler(
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pairCode": code})
+		pairIP := ""
+		if ips := LocalPrivateIPv4s(); len(ips) > 0 {
+			pairIP = ips[0]
+		}
+		pairURI := BuildPairURI(pairIP, DefaultPairPort, code, id.Fingerprint)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":       true,
+			"pairCode": code,
+			"pairIP":   pairIP,
+			"pairURI":  pairURI,
+		})
+	})
+
+	mux.HandleFunc("/api/pair/qr.png", func(w http.ResponseWriter, r *http.Request) {
+		pairCode := srv.PairingCode()
+		if pairCode == "" {
+			http.Error(w, "no active pairing code", http.StatusNotFound)
+			return
+		}
+		ips := LocalPrivateIPv4s()
+		if len(ips) == 0 {
+			http.Error(w, "no private LAN IPv4 found", http.StatusNotFound)
+			return
+		}
+		uri := BuildPairURI(ips[0], DefaultPairPort, pairCode, id.Fingerprint)
+		pngBytes, err := EncodePairQRPNG(uri, 256)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(pngBytes)
 	})
 
 	mux.HandleFunc("/api/mount/open", func(w http.ResponseWriter, r *http.Request) {

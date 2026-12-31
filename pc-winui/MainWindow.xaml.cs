@@ -96,6 +96,7 @@ public sealed partial class MainWindow : Window
     private bool _suppressToggles;
     private string _filterSource = "all";
     private string _lastListSig = "";
+    private string _lastPairUri = "";
     private long _lastShownMs;
     private long _lastBlurMs;
     private int? _lastTrayX;
@@ -367,12 +368,28 @@ public sealed partial class MainWindow : Window
             FootStatusText.Text = s.Paused ? "同步已暂停（点击恢复）" : "实时同步中";
 
             PairCodeText.Text = string.IsNullOrWhiteSpace(s.PairCode) ? "------" : s.PairCode;
+            PairIpText.Text = string.IsNullOrWhiteSpace(s.PairIP) ? "IP: -" : $"IP: {s.PairIP}";
             FingerprintText.Text = string.IsNullOrWhiteSpace(s.Fingerprint) ? "-" : s.Fingerprint;
             var peerLabel = string.IsNullOrWhiteSpace(s.PeerName) ? "Redmi K60" : s.PeerName;
             ConnectedTitleText.Text = $"已连接 · {peerLabel}";
             ConnectedCardRow.Visibility = s.PeerConnected ? Visibility.Visible : Visibility.Collapsed;
-            PairCodeSection.Visibility = (!s.PeerConnected || _showPairWhenConnected) ? Visibility.Visible : Visibility.Collapsed;
+            var showPair = !s.PeerConnected || _showPairWhenConnected;
+            PairCodeSection.Visibility = showPair ? Visibility.Visible : Visibility.Collapsed;
             ShowPairBtn.Content = _showPairWhenConnected ? "收起" : "绑定新设备";
+            if (showPair && !string.IsNullOrWhiteSpace(s.PairURI) && s.PairURI != _lastPairUri)
+            {
+                _lastPairUri = s.PairURI;
+                var qrUri = $"{App.ApiBase}/api/pair/qr.png?t={NowMs()}";
+                PairQrImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(qrUri))
+                {
+                    CreateOptions = Microsoft.UI.Xaml.Media.Imaging.BitmapCreateOptions.IgnoreImageCache
+                };
+            }
+            else if (string.IsNullOrWhiteSpace(s.PairURI))
+            {
+                _lastPairUri = "";
+                PairQrImage.Source = null;
+            }
 
             _suppressToggles = true;
             AutostartToggle.IsOn = s.Autostart;
@@ -592,9 +609,23 @@ public sealed partial class MainWindow : Window
     private async void OpenMount_Click(object sender, RoutedEventArgs e) => await _http.PostAsync("/api/mount/open", null);
     private async void RefreshPair_Click(object sender, RoutedEventArgs e)
     {
+        _lastPairUri = "";
         await _http.PostAsync("/api/pair/refresh", null);
         await RefreshStatusAsync();
         ShowToast("已刷新配对码");
+    }
+
+    private void CopyPairUri_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_lastPairUri))
+        {
+            ShowToast("暂无配对链接");
+            return;
+        }
+        var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        pkg.SetText(_lastPairUri);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        ShowToast("已复制配对链接");
     }
     private async void ClearUnpinned_Click(object sender, RoutedEventArgs e)
     {
@@ -699,6 +730,8 @@ public sealed partial class MainWindow : Window
         [JsonPropertyName("deviceId")] public string DeviceID { get; set; } = "";
         [JsonPropertyName("fingerprint")] public string Fingerprint { get; set; } = "";
         [JsonPropertyName("pairCode")] public string PairCode { get; set; } = "";
+        [JsonPropertyName("pairIP")] public string PairIP { get; set; } = "";
+        [JsonPropertyName("pairURI")] public string PairURI { get; set; } = "";
         [JsonPropertyName("mountDrive")] public string MountDrive { get; set; } = "Z:";
         [JsonPropertyName("peerConnected")] public bool PeerConnected { get; set; }
         [JsonPropertyName("peerName")] public string PeerName { get; set; } = "";
