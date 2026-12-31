@@ -150,6 +150,21 @@ cd android
 .\gradlew.bat assembleDebug   # Linux/macOS: ./gradlew assembleDebug
 ```
 
+## 基准测试（可复现）
+
+在 `AMD Ryzen 7 6800H` / Windows 11 上运行 `.\scripts\bench.ps1` 的实测结果（剪贴板核心热路径）：
+
+| 基准项 | 耗时 | 吞吐 / 内存分配 |
+| :--- | ---: | :--- |
+| `ContentHash_1KB`（SHA-256 去重） | `1.20 µs/op` | `950 MB/s` · `160 B/op` · `3 allocs` |
+| `ContentHash_1MB`（SHA-256 去重） | `0.76 ms/op` | `1.37 GB/s` · `160 B/op` · `3 allocs` |
+| `EchoGuard_MarkAndCheck`（防回环） | `3.61 µs/op` | **`0 B/op` · `0 allocs`** |
+| `DibToPNG_1080p`（全屏截图无损转 PNG） | `149 ms/op` | `55.8 MB/s` · `30 allocs` |
+
+```powershell
+.\scripts\bench.ps1
+```
+
 ## Star History
 
 <a href="https://star-history.com/#qinyan104/Nearwave&Date">

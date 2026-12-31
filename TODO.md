@@ -14,12 +14,13 @@
 - [x] Custom app branding & icon (`docs/nearwave-icon.png`)
 - [x] README screenshots, comparison table, Mermaid architecture diagram & Star History chart
 - [x] GitHub Actions CI (`.github/workflows/ci.yml`)
-- [x] Tag-triggered Windows portable Release workflow (`.github/workflows/release.yml`)
+- [x] Tag-triggered Release workflow (`.github/workflows/release.yml`: Windows portable zip + optional Android debug APK)
 - [x] Gradle wrapper (`gradlew` / `gradlew.bat`) for one-command Android builds
+- [x] Reproducible PC clipboard hot-path benchmark suite (`scripts/bench.ps1`, `pc/internal/clipboard/bench_test.go`)
 
 ## Next
-- [ ] Signed Android APK job in `release.yml` (keystore secrets)
+- [ ] Switch Android Release job to signed release APK (once keystore secrets are configured)
 - [ ] QR code pairing (PC tray displays QR with LAN IP + port + 6-digit code; Android scans to pair)
-- [ ] Reproducible throughput & latency benchmark suite (Wi-Fi / hotspot vs SFTP/SMB)
+- [ ] End-to-end Wi-Fi / hotspot file transfer & latency benchmark script (vs SFTP/SMB)
 - [ ] Resumable large-file transfer queue & progress UI
 - [ ] Optional notification mirror / OTP code quick-copy (opt-in, least-privilege)
