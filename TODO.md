@@ -20,6 +20,8 @@
 - [x] QR code pairing (`nearwave://pair?...`, Go `/api/pair/qr.png`, WinUI 3 QR card + copy link, Android ZXing offline scanner + paste link)
 - [x] Strict Android APK CI job in `release.yml` (verified green on `v0.2.2`)
 - [x] HTTP Range resumable file download (`.part` + `Range: bytes=<offset>-`) & 16 MB loopback transfer benchmark (`scripts/bench.ps1`)
+- [x] Security hardening (5-attempt pair lockout, QR `fp` MITM check, PC protected paths, TLS fingerprint cache, quick-drop auto-rename, bounded Android thread pool)
+- [x] Paired devices management & one-click revoke (`GET /api/devices`, `POST /api/devices/revoke`, WinUI 3 Settings card)
 
 ## Next
 - [ ] Switch Android Release job to signed release APK (once keystore secrets are configured)

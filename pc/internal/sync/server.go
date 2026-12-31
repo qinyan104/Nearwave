@@ -76,6 +76,62 @@ func (s *Server) ActivePeerInfo() (connected bool, peerID, peerIP, peerName stri
 	return connected, id, ip, peerName
 }
 
+// ConnectedDeviceIDs returns the set of device IDs with an active WebSocket session.
+func (s *Server) ConnectedDeviceIDs() map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]bool, len(s.conns))
+	for _, cid := range s.conns {
+		out[cid] = true
+	}
+	return out
+}
+
+// RevokeDevice removes a paired device from the trust store, invalidates its TLS
+// fingerprint cache entry, and immediately terminates any active WebSocket session.
+func (s *Server) RevokeDevice(deviceID string) error {
+	if deviceID == "" {
+		return fmt.Errorf("empty device_id")
+	}
+	var revokedFP string
+	if s.store != nil {
+		if devs, err := s.store.ListTrustedDevices(); err == nil {
+			for _, d := range devs {
+				if d.DeviceID == deviceID {
+					revokedFP = d.Fingerprint
+					break
+				}
+			}
+		}
+		if err := s.store.DeleteTrustedDevice(deviceID); err != nil {
+			return err
+		}
+		_ = s.store.LogAudit("device_revoke", deviceID, "revoked by local user")
+	}
+
+	var toClose []*websocket.Conn
+	s.mu.Lock()
+	if revokedFP != "" && s.trustedFPs != nil {
+		delete(s.trustedFPs, revokedFP)
+	}
+	delete(s.peerIPs, deviceID)
+	if s.lastPeerID == deviceID {
+		s.lastPeerID = ""
+	}
+	for ws, cid := range s.conns {
+		if cid == deviceID {
+			toClose = append(toClose, ws)
+			delete(s.conns, ws)
+		}
+	}
+	s.mu.Unlock()
+
+	for _, ws := range toClose {
+		_ = ws.Close()
+	}
+	return nil
+}
+
 // PairingCode returns the current pairing code (or empty if expired).
 func (s *Server) PairingCode() string {
 	s.mu.Lock()

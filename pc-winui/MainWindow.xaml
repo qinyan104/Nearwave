@@ -415,6 +415,18 @@
                             </StackPanel>
 
                             <Border Height="1" Background="#16FFFFFF" Margin="0,2" />
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="已配对设备" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <StackPanel x:Name="PairedDevicesList" Spacing="6" />
+                                <TextBlock
+                                    x:Name="NoPairedDevicesText"
+                                    Text="暂无已配对设备"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Visibility="Collapsed" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="#16FFFFFF" Margin="0,2" />
                             <TextBlock Text="本机 SHA-256 指纹" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <TextBlock
                                 x:Name="FingerprintText"

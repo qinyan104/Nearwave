@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"phonesync-pc/internal/store"
 )
 
 func TestPairBruteForceLockout(t *testing.T) {
@@ -79,5 +81,47 @@ func TestUniqueFilePath(t *testing.T) {
 	third := uniqueFilePath(dir, "image.png")
 	if filepath.Base(third) != "image (2).png" {
 		t.Fatalf("expected image (2).png, got %s", third)
+	}
+}
+
+func TestRevokeDeviceClearsCacheAndStore(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	fp := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	devID := fp[:12]
+	if err := st.UpsertTrustedDevice(store.TrustedDevice{
+		DeviceID:    devID,
+		DeviceName:  "TestPhone",
+		Platform:    "android",
+		Fingerprint: fp,
+		CertPEM:     "dummy",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewServer(nil, st, nil, "test-pc")
+	s.trustedFPs[fp] = struct{}{}
+	s.peerIPs[devID] = "192.168.1.50"
+	s.lastPeerID = devID
+
+	if err := s.RevokeDevice(devID); err != nil {
+		t.Fatalf("RevokeDevice failed: %v", err)
+	}
+	if _, ok := s.trustedFPs[fp]; ok {
+		t.Fatal("expected fingerprint to be evicted from memory cache")
+	}
+	if s.lastPeerID != "" {
+		t.Fatalf("expected lastPeerID cleared, got %q", s.lastPeerID)
+	}
+	devs, err := st.ListTrustedDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devs) != 0 {
+		t.Fatalf("expected 0 devices in store after revoke, got %d", len(devs))
 	}
 }

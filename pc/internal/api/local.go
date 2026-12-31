@@ -307,6 +307,54 @@ func NewLocalHandler(
 		_, _ = w.Write(pngBytes)
 	})
 
+	mux.HandleFunc("/api/devices", func(w http.ResponseWriter, r *http.Request) {
+		devs, err := st.ListTrustedDevices()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		online := srv.ConnectedDeviceIDs()
+		type DeviceItem struct {
+			DeviceID    string `json:"deviceId"`
+			DeviceName  string `json:"deviceName"`
+			Platform    string `json:"platform"`
+			Fingerprint string `json:"fingerprint"`
+			PairedAt    int64  `json:"pairedAt"`
+			LastSeenAt  int64  `json:"lastSeenAt"`
+			Connected   bool   `json:"connected"`
+		}
+		out := make([]DeviceItem, 0, len(devs))
+		for _, d := range devs {
+			out = append(out, DeviceItem{
+				DeviceID:    d.DeviceID,
+				DeviceName:  d.DeviceName,
+				Platform:    d.Platform,
+				Fingerprint: d.Fingerprint,
+				PairedAt:    d.PairedAt,
+				LastSeenAt:  d.LastSeenAt,
+				Connected:   online[d.DeviceID],
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+
+	mux.HandleFunc("/api/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		devID := strings.TrimSpace(r.URL.Query().Get("id"))
+		if devID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing device id"})
+			return
+		}
+		if err := srv.RevokeDevice(devID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deviceId": devID})
+	})
+
 	mux.HandleFunc("/api/mount/open", func(w http.ResponseWriter, r *http.Request) {
 		_ = exec.Command("explorer.exe", cfg.MountDrive+`\`).Start()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})

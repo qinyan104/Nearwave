@@ -351,3 +351,9 @@ func (s *Store) ListTrustedDevices() ([]TrustedDevice, error) {
 	}
 	return res, rows.Err()
 }
+
+// DeleteTrustedDevice permanently removes a paired device from the local trust store.
+func (s *Store) DeleteTrustedDevice(deviceID string) error {
+	_, err := s.db.Exec(`DELETE FROM trusted_devices WHERE device_id = ?`, deviceID)
+	return err
+}

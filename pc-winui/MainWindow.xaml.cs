@@ -97,6 +97,7 @@ public sealed partial class MainWindow : Window
     private string _filterSource = "all";
     private string _lastListSig = "";
     private string _lastPairUri = "";
+    private string _lastDevicesSig = "";
     private long _lastShownMs;
     private long _lastBlurMs;
     private int? _lastTrayX;
@@ -395,8 +396,93 @@ public sealed partial class MainWindow : Window
             AutostartToggle.IsOn = s.Autostart;
             PauseToggle.IsOn = s.Paused;
             _suppressToggles = false;
+
+            if (_isSettings)
+            {
+                await RefreshDevicesAsync();
+            }
         }
         catch { }
+    }
+
+    private async Task RefreshDevicesAsync()
+    {
+        try
+        {
+            var devs = await _http.GetFromJsonAsync<List<DeviceItemDto>>("/api/devices") ?? [];
+            var sig = string.Join(",", devs.Select(d => $"{d.DeviceID}:{(d.Connected ? 1 : 0)}:{d.DeviceName}"));
+            if (sig == _lastDevicesSig)
+                return;
+            _lastDevicesSig = sig;
+
+            PairedDevicesList.Children.Clear();
+            NoPairedDevicesText.Visibility = devs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            foreach (var d in devs)
+            {
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var infoStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                titleRow.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+                {
+                    Width = 6,
+                    Height = 6,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Fill = d.Connected ? GetThemeBrush("SystemFillColorSuccessBrush") : GetThemeBrush("SystemFillColorNeutralBrush")
+                });
+                titleRow.Children.Add(new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(d.DeviceName) ? d.DeviceID : d.DeviceName,
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                infoStack.Children.Add(titleRow);
+
+                var shortFp = d.Fingerprint.Length > 16 ? d.Fingerprint[..16] + "…" : d.Fingerprint;
+                infoStack.Children.Add(new TextBlock
+                {
+                    Text = $"{shortFp} · {(d.Connected ? "在线" : "离线")}",
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 11,
+                    Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
+                });
+
+                var revokeBtn = new Button
+                {
+                    Content = "吊销",
+                    Tag = d.DeviceID,
+                    Padding = new Thickness(8, 3, 8, 3),
+                    FontSize = 11,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                revokeBtn.Click += RevokeDevice_Click;
+
+                Grid.SetColumn(infoStack, 0);
+                Grid.SetColumn(revokeBtn, 1);
+                row.Children.Add(infoStack);
+                row.Children.Add(revokeBtn);
+                PairedDevicesList.Children.Add(row);
+            }
+        }
+        catch { }
+    }
+
+    private async void RevokeDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string deviceId && !string.IsNullOrWhiteSpace(deviceId))
+        {
+            await _http.PostAsync($"/api/devices/revoke?id={Uri.EscapeDataString(deviceId)}", null);
+            _lastDevicesSig = "";
+            _lastPairUri = "";
+            await RefreshStatusAsync();
+            await RefreshDevicesAsync();
+            ShowToast("已吊销设备信任");
+        }
     }
 
     private async Task RefreshListAsync()
@@ -445,6 +531,11 @@ public sealed partial class MainWindow : Window
         var idleBg = new SolidColorBrush(Colors.Transparent);
         ClipboardBtn.Background = show ? idleBg : activeBg;
         SettingsBtn.Background = show ? activeBg : idleBg;
+        if (show)
+        {
+            _lastDevicesSig = "";
+            _ = RefreshDevicesAsync();
+        }
     }
 
     private async void ShowPairBtn_Click(object sender, RoutedEventArgs e)
@@ -737,6 +828,17 @@ public sealed partial class MainWindow : Window
         [JsonPropertyName("peerName")] public string PeerName { get; set; } = "";
         [JsonPropertyName("paused")] public bool Paused { get; set; }
         [JsonPropertyName("autostart")] public bool Autostart { get; set; }
+    }
+
+    private sealed class DeviceItemDto
+    {
+        [JsonPropertyName("deviceId")] public string DeviceID { get; set; } = "";
+        [JsonPropertyName("deviceName")] public string DeviceName { get; set; } = "";
+        [JsonPropertyName("platform")] public string Platform { get; set; } = "";
+        [JsonPropertyName("fingerprint")] public string Fingerprint { get; set; } = "";
+        [JsonPropertyName("pairedAt")] public long PairedAt { get; set; }
+        [JsonPropertyName("lastSeenAt")] public long LastSeenAt { get; set; }
+        [JsonPropertyName("connected")] public bool Connected { get; set; }
     }
 
     private sealed class ClipboardItemDto
