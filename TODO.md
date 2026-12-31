@@ -18,9 +18,9 @@
 - [x] Gradle wrapper (`gradlew` / `gradlew.bat`) for one-command Android builds
 - [x] Reproducible PC clipboard hot-path benchmark suite (`scripts/bench.ps1`, `pc/internal/clipboard/bench_test.go`)
 - [x] QR code pairing (`nearwave://pair?...`, Go `/api/pair/qr.png`, WinUI 3 QR card + copy link, Android ZXing offline scanner + paste link)
+- [x] Strict Android APK CI job in `release.yml` (verified green on `v0.2.2`)
+- [x] HTTP Range resumable file download (`.part` + `Range: bytes=<offset>-`) & 16 MB loopback transfer benchmark (`scripts/bench.ps1`)
 
 ## Next
 - [ ] Switch Android Release job to signed release APK (once keystore secrets are configured)
-- [ ] End-to-end Wi-Fi / hotspot file transfer & latency benchmark script (vs SFTP/SMB)
-- [ ] Resumable large-file transfer queue & progress UI
 - [ ] Optional notification mirror / OTP code quick-copy (opt-in, least-privilege)

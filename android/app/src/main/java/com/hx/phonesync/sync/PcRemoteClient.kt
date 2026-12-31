@@ -209,31 +209,58 @@ class PcRemoteClient(
     ): Result<Long> {
         return runCatching {
             val url = "${baseUrl(pcIp)}/api/v1/fs/file?path=${enc(remotePath)}"
-            val req = Request.Builder().url(url).get().build()
-            client().newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                destFile.parentFile?.mkdirs()
-                val totalLen = resp.body?.contentLength() ?: -1L
-                val input = resp.body?.byteStream() ?: error("empty body")
-                var total = 0L
-                var lastEmit = 0L
-                destFile.outputStream().use { out ->
-                    val buf = ByteArray(128 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                        total += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 120L) {
-                            lastEmit = now
-                            onProgress(total, totalLen)
+            destFile.parentFile?.mkdirs()
+            val partFile = File(destFile.parentFile, "${destFile.name}.part")
+            var resumeOffset = if (partFile.exists()) partFile.length() else 0L
+
+            fun executeDownload(offset: Long): Long {
+                val reqBuilder = Request.Builder().url(url).get()
+                if (offset > 0L) {
+                    reqBuilder.header("Range", "bytes=$offset-")
+                }
+                client().newCall(reqBuilder.build()).execute().use { resp ->
+                    if (resp.code == 416 && offset > 0L) {
+                        // Stale partial file larger than remote; restart cleanly from 0.
+                        partFile.delete()
+                        return executeDownload(0L)
+                    }
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+
+                    val append = resp.code == 206 && offset > 0L
+                    val bodyLen = resp.body?.contentLength() ?: -1L
+                    val totalLen = when {
+                        append && bodyLen >= 0L -> offset + bodyLen
+                        bodyLen >= 0L -> bodyLen
+                        else -> -1L
+                    }
+                    val input = resp.body?.byteStream() ?: error("empty body")
+                    var total = if (append) offset else 0L
+                    var lastEmit = 0L
+                    java.io.FileOutputStream(partFile, append).use { out ->
+                        val buf = ByteArray(128 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= 120L) {
+                                lastEmit = now
+                                onProgress(total, totalLen)
+                            }
                         }
                     }
+                    onProgress(total, totalLen)
+                    if (destFile.exists()) destFile.delete()
+                    if (!partFile.renameTo(destFile)) {
+                        partFile.copyTo(destFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    return total
                 }
-                onProgress(total, totalLen)
-                total
             }
+
+            executeDownload(resumeOffset)
         }
     }
 

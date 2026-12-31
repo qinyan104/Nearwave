@@ -160,6 +160,7 @@ cd android
 | `ContentHash_1MB`（SHA-256 去重） | `0.76 ms/op` | `1.37 GB/s` · `160 B/op` · `3 allocs` |
 | `EchoGuard_MarkAndCheck`（防回环） | `3.61 µs/op` | **`0 B/op` · `0 allocs`** |
 | `DibToPNG_1080p`（全屏截图无损转 PNG） | `149 ms/op` | `55.8 MB/s` · `30 allocs` |
+| `FsFileDownload_16MB`（HTTP Range 文件流） | `131 ms/op` | `128 MB/s` · `60.6 KB/op` |
 
 ```powershell
 .\scripts\bench.ps1

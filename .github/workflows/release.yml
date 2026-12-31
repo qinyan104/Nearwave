@@ -75,9 +75,6 @@ jobs:
 
   build-android:
     runs-on: ubuntu-latest
-    # Keep non-blocking while targeting preview/exact SDK 37.2;
-    # remove continue-on-error once SDK 37.2 & keystore secrets are finalized.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
