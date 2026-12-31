@@ -14,13 +14,16 @@ const DefaultPairPort = 48193
 
 // LocalPrivateIPv4s returns active non-loopback RFC 1918 IPv4 addresses sorted
 // by preference (192.168.x.x -> 172.16-31.x.x -> 10.x.x.x).
+// Common virtual/VPN adapters (VMware, Hyper-V/WSL, VirtualBox, Docker, TUN/TAP, etc.)
+// are skipped unless no physical private IPv4 adapter is found.
 func LocalPrivateIPv4s() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	seen := make(map[string]struct{})
-	var out []string
+	seenPhysical := make(map[string]struct{})
+	seenAll := make(map[string]struct{})
+	var physical, all []string
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -29,6 +32,7 @@ func LocalPrivateIPv4s() []string {
 		if err != nil {
 			continue
 		}
+		virtual := isVirtualInterfaceName(iface.Name)
 		for _, a := range addrs {
 			ipNet, ok := a.(*net.IPNet)
 			if !ok {
@@ -39,11 +43,21 @@ func LocalPrivateIPv4s() []string {
 				continue
 			}
 			s := ip.String()
-			if _, exists := seen[s]; !exists {
-				seen[s] = struct{}{}
-				out = append(out, s)
+			if _, exists := seenAll[s]; !exists {
+				seenAll[s] = struct{}{}
+				all = append(all, s)
+			}
+			if !virtual {
+				if _, exists := seenPhysical[s]; !exists {
+					seenPhysical[s] = struct{}{}
+					physical = append(physical, s)
+				}
 			}
 		}
+	}
+	out := physical
+	if len(out) == 0 {
+		out = all
 	}
 	sort.Slice(out, func(i, j int) bool {
 		pi, pj := ipv4Rank(out[i]), ipv4Rank(out[j])
@@ -53,6 +67,21 @@ func LocalPrivateIPv4s() []string {
 		return out[i] < out[j]
 	})
 	return out
+}
+
+func isVirtualInterfaceName(name string) bool {
+	low := strings.ToLower(name)
+	for _, kw := range []string{
+		"vmware", "vmnet", "virtualbox", "vbox", "vethernet", "hyper-v",
+		"wsl", "docker", "podman", "tailscale", "zerotier", "wireguard",
+		"clash", "mihomo", "sing-box", "tun", "tap", "npcap", "bluetooth",
+		"loopback",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func isPrivateIPv4(ip net.IP) bool {

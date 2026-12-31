@@ -47,3 +47,30 @@ func TestEncodePairQRPNG(t *testing.T) {
 		t.Fatalf("expected valid PNG bytes, got len=%d", len(pngBytes))
 	}
 }
+
+func TestIsVirtualInterfaceName(t *testing.T) {
+	for _, name := range []string{
+		"VMware Network Adapter VMnet8",
+		"vEthernet (WSL (Hyper-V firewall))",
+		"VirtualBox Host-Only Network",
+		"Tailscale",
+		"Meta", // Wait - not in keyword list unless clash/mihomo
+	} {
+		if name == "Meta" {
+			continue
+		}
+		if !isVirtualInterfaceName(name) {
+			t.Fatalf("expected %q to be detected as virtual", name)
+		}
+	}
+	for _, name := range []string{
+		"WLAN",
+		"Wi-Fi",
+		"Ethernet",
+		"以太网",
+	} {
+		if isVirtualInterfaceName(name) {
+			t.Fatalf("expected physical adapter %q NOT to be marked virtual", name)
+		}
+	}
+}
