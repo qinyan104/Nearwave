@@ -48,6 +48,7 @@ func (s *Server) registerRemoteAPIs(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/fs/drives", s.handleFsDrives)
 	mux.HandleFunc("/api/v1/fs/list", s.handleFsList)
 	mux.HandleFunc("/api/v1/fs/file", s.handleFsFile)
+	mux.HandleFunc("/api/v1/fs/upload-status", s.handleFsUploadStatus)
 	mux.HandleFunc("/api/v1/fs/mkdir", s.handleFsMkdir)
 	mux.HandleFunc("/api/v1/fs/entry", s.handleFsEntry)
 	mux.HandleFunc("/api/v1/drop", s.handleQuickDrop)
@@ -216,6 +217,29 @@ func (s *Server) handleFsList(w http.ResponseWriter, r *http.Request) {
 	writeAPIJSON(w, http.StatusOK, out)
 }
 
+func (s *Server) handleFsUploadStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	target := strings.TrimSpace(r.URL.Query().Get("path"))
+	if target == "" {
+		http.Error(w, "missing path", http.StatusBadRequest)
+		return
+	}
+	target = filepath.Clean(target)
+	if isProtectedPCPath(target) {
+		writeAPIJSON(w, http.StatusForbidden, map[string]string{"error": "access to protected application files is denied"})
+		return
+	}
+	tmp := target + ".phonesync.tmp"
+	var received int64
+	if info, err := os.Stat(tmp); err == nil && !info.IsDir() {
+		received = info.Size()
+	}
+	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "receivedBytes": received})
+}
+
 func (s *Server) handleFsFile(w http.ResponseWriter, r *http.Request) {
 	target := strings.TrimSpace(r.URL.Query().Get("path"))
 	if target == "" {
@@ -249,19 +273,62 @@ func (s *Server) handleFsFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tmp := target + ".phonesync.tmp"
-		f, err := os.Create(tmp)
+		var offset, total int64
+		if offStr := strings.TrimSpace(r.URL.Query().Get("offset")); offStr != "" {
+			parsed, err := strconv.ParseInt(offStr, 10, 64)
+			if err != nil || parsed < 0 {
+				writeAPIJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid offset"})
+				return
+			}
+			offset = parsed
+		}
+		if totStr := strings.TrimSpace(r.URL.Query().Get("total")); totStr != "" {
+			parsed, err := strconv.ParseInt(totStr, 10, 64)
+			if err != nil || parsed < 0 {
+				writeAPIJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid total"})
+				return
+			}
+			total = parsed
+		}
+
+		var f *os.File
+		var err error
+		if offset > 0 {
+			var info os.FileInfo
+			info, err = os.Stat(tmp)
+			if err != nil {
+				writeAPIJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "offset mismatch", "receivedBytes": 0})
+				return
+			}
+			if info.Size() != offset {
+				writeAPIJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "offset mismatch", "receivedBytes": info.Size()})
+				return
+			}
+			f, err = os.OpenFile(tmp, os.O_WRONLY|os.O_APPEND, 0o644)
+		} else {
+			f, err = os.Create(tmp)
+		}
 		if err != nil {
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		written, err := io.Copy(f, r.Body)
+		written, copyErr := io.Copy(f, r.Body)
 		closeErr := f.Close()
-		if err != nil || closeErr != nil {
-			_ = os.Remove(tmp)
+		received := offset + written
+		if copyErr != nil || closeErr != nil {
+			// Keep .phonesync.tmp on write error when caller is using resumable upload (total > 0).
+			if total == 0 {
+				_ = os.Remove(tmp)
+			}
+			err = copyErr
 			if err == nil {
 				err = closeErr
 			}
-			writeAPIJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error(), "receivedBytes": received})
+			return
+		}
+		if total > 0 && received < total {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "path": target, "written": written, "receivedBytes": received, "complete": false})
 			return
 		}
 		if err := os.Rename(tmp, target); err != nil {
@@ -269,7 +336,7 @@ func (s *Server) handleFsFile(w http.ResponseWriter, r *http.Request) {
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "path": target, "written": written})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "path": target, "written": written, "receivedBytes": received, "complete": true})
 
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

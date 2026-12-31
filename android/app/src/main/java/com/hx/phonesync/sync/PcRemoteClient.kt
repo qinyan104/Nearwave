@@ -264,6 +264,17 @@ class PcRemoteClient(
         }
     }
 
+    private fun getUploadOffset(pcIp: String, remotePath: String): Long {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/fs/upload-status?path=${enc(remotePath)}"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use 0L
+                JSONObject(resp.body?.string().orEmpty()).optLong("receivedBytes", 0L).coerceAtLeast(0L)
+            }
+        }.getOrDefault(0L)
+    }
+
     fun uploadFile(
         pcIp: String,
         remotePath: String,
@@ -271,14 +282,44 @@ class PcRemoteClient(
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<Long> {
         return runCatching {
-            val url = "${baseUrl(pcIp)}/api/v1/fs/file?path=${enc(remotePath)}"
-            val len = localFile.length()
-            val body = streamingBody(len, { localFile.inputStream() }, onProgress)
-            val req = Request.Builder().url(url).put(body).build()
-            client().newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.body?.string().orEmpty()}")
-                len
+            val totalLen = localFile.length()
+            val initialOffset = getUploadOffset(pcIp, remotePath).let { if (it in 1 until totalLen) it else 0L }
+
+            fun executeUpload(offset: Long, retried: Boolean): Long {
+                val url = "${baseUrl(pcIp)}/api/v1/fs/file?path=${enc(remotePath)}&offset=$offset&total=$totalLen"
+                val remain = (totalLen - offset).coerceAtLeast(0L)
+                val body = streamingBody(
+                    contentLength = remain,
+                    openStream = {
+                        val ins = localFile.inputStream()
+                        if (offset > 0L) {
+                            var skipped = 0L
+                            while (skipped < offset) {
+                                val n = ins.skip(offset - skipped)
+                                if (n <= 0) break
+                                skipped += n
+                            }
+                        }
+                        ins
+                    },
+                    onProgress = { done, _ -> onProgress(offset + done, totalLen) }
+                )
+                val req = Request.Builder().url(url).put(body).build()
+                client().newCall(req).execute().use { resp ->
+                    val respText = resp.body?.string().orEmpty()
+                    if (resp.code == 409 && !retried) {
+                        val serverOffset = runCatching {
+                            JSONObject(respText).optLong("receivedBytes", 0L)
+                        }.getOrDefault(0L).let { if (it in 0 until totalLen) it else 0L }
+                        return executeUpload(serverOffset, retried = true)
+                    }
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}: $respText")
+                    onProgress(totalLen, totalLen)
+                    return totalLen
+                }
             }
+
+            executeUpload(initialOffset, retried = false)
         }
     }
 

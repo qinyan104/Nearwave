@@ -338,6 +338,23 @@ func NewLocalHandler(
 		writeJSON(w, http.StatusOK, out)
 	})
 
+	mux.HandleFunc("/api/devices/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		devID := strings.TrimSpace(r.URL.Query().Get("id"))
+		if devID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing device id"})
+			return
+		}
+		if err := srv.DisconnectDevice(devID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deviceId": devID})
+	})
+
 	mux.HandleFunc("/api/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})

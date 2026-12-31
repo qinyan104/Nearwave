@@ -216,6 +216,13 @@ class PhoneSyncClient(
                 connected.set(false)
                 onConnectionChange(false)
                 Log.i("PhoneSync", "WS closed: $code $reason")
+                if (code == 1000) {
+                    // Explicit normal closure from peer ("断开（保留配对）"): do not auto-reconnect.
+                    wantConnected.set(false)
+                    cancelReconnect()
+                    onStatusChange("已断开（保留配对，点击重连恢复）")
+                    return
+                }
                 if (wantConnected.get()) {
                     scheduleReconnect()
                 }

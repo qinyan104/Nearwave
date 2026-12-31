@@ -132,6 +132,31 @@ func (s *Server) RevokeDevice(deviceID string) error {
 	return nil
 }
 
+// DisconnectDevice gracefully closes active WebSocket sessions for a paired device
+// WITHOUT removing it from the trust store.
+func (s *Server) DisconnectDevice(deviceID string) error {
+	if deviceID == "" {
+		return fmt.Errorf("empty device_id")
+	}
+	var toClose []*websocket.Conn
+	s.mu.Lock()
+	for ws, cid := range s.conns {
+		if cid == deviceID {
+			toClose = append(toClose, ws)
+			delete(s.conns, ws)
+		}
+	}
+	s.mu.Unlock()
+
+	for _, ws := range toClose {
+		// Standard RFC 6455 close frame (1000 Normal Closure) with explicit reason
+		// so Android stops auto-reconnect while keeping pairing intact.
+		_ = ws.WriteClose(1000)
+		_ = ws.Close()
+	}
+	return nil
+}
+
 // PairingCode returns the current pairing code (or empty if expired).
 func (s *Server) PairingCode() string {
 	s.mu.Lock()

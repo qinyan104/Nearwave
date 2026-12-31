@@ -452,24 +452,55 @@ public sealed partial class MainWindow : Window
                     Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
                 });
 
+                var actionsPanel = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 4,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                if (d.Connected)
+                {
+                    var disconnectBtn = new Button
+                    {
+                        Content = "断开",
+                        Tag = d.DeviceID,
+                        Padding = new Thickness(8, 3, 8, 3),
+                        FontSize = 11
+                    };
+                    disconnectBtn.Click += DisconnectDevice_Click;
+                    actionsPanel.Children.Add(disconnectBtn);
+                }
+
                 var revokeBtn = new Button
                 {
                     Content = "吊销",
                     Tag = d.DeviceID,
                     Padding = new Thickness(8, 3, 8, 3),
-                    FontSize = 11,
-                    VerticalAlignment = VerticalAlignment.Center
+                    FontSize = 11
                 };
                 revokeBtn.Click += RevokeDevice_Click;
+                actionsPanel.Children.Add(revokeBtn);
 
                 Grid.SetColumn(infoStack, 0);
-                Grid.SetColumn(revokeBtn, 1);
+                Grid.SetColumn(actionsPanel, 1);
                 row.Children.Add(infoStack);
-                row.Children.Add(revokeBtn);
+                row.Children.Add(actionsPanel);
                 PairedDevicesList.Children.Add(row);
             }
         }
         catch { }
+    }
+
+    private async void DisconnectDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string deviceId && !string.IsNullOrWhiteSpace(deviceId))
+        {
+            await _http.PostAsync($"/api/devices/disconnect?id={Uri.EscapeDataString(deviceId)}", null);
+            _lastDevicesSig = "";
+            await RefreshStatusAsync();
+            await RefreshDevicesAsync();
+            ShowToast("已断开连接（保留配对）");
+        }
     }
 
     private async void RevokeDevice_Click(object sender, RoutedEventArgs e)
