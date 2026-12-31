@@ -11,10 +11,15 @@
 - [x] Least-privilege security: remote file `DELETE` disabled (`403 Forbidden`) on both ends
 - [x] Offline/moved file availability status + thumbnail fallback & LRU pruning
 - [x] Core unit tests (`loopguard`, `filterPrivateGateways`, `isHiddenRemoteEntry`, `DELETE 403`, `DibToPNG`, `PruneDir`)
+- [x] Custom app branding & icon (`docs/nearwave-icon.png`)
+- [x] README screenshots, comparison table, Mermaid architecture diagram & Star History chart
+- [x] GitHub Actions CI (`.github/workflows/ci.yml`)
+- [x] Tag-triggered Windows portable Release workflow (`.github/workflows/release.yml`)
 
-## Planned
-- [ ] Reproducible throughput & latency benchmark suite
-- [ ] GitHub Actions CI & signed Release packaging (Android APK + Windows portable zip)
+## Next
 - [ ] Optional Gradle wrapper (`gradlew`) for one-command Android builds
-- [ ] Custom app branding & icon
-- [ ] Screenshots & architecture diagram for README
+- [ ] Signed Android APK job in `release.yml` (keystore secrets)
+- [ ] QR code pairing (PC tray displays QR with LAN IP + port + 6-digit code; Android scans to pair)
+- [ ] Reproducible throughput & latency benchmark suite (Wi-Fi / hotspot vs SFTP/SMB)
+- [ ] Resumable large-file transfer queue & progress UI
+- [ ] Optional notification mirror / OTP code quick-copy (opt-in, least-privilege)
