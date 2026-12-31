@@ -159,7 +159,7 @@ fun PhoneSyncApp(
     onPushNow: () -> Unit,
     onDiscoverReconnect: () -> Unit,
     onBatchSync: () -> Unit,
-    onPair: (String, String, (() -> Unit)?) -> Unit,
+    onPair: (String, String, String, (() -> Unit)?) -> Unit,
     onSaveIpAndReconnect: (String) -> Unit,
     onClipTap: (RemoteClipboardEntry) -> Unit,
     onClipDownload: (RemoteClipboardEntry) -> Unit,
@@ -268,7 +268,7 @@ fun PhoneSyncApp(
                         },
                         onDiscoverReconnect = onDiscoverReconnect,
                         onBatchSync = onBatchSync,
-                        onPair = { ip, code -> onPair(ip, code, null) },
+                        onPair = { ip, code -> onPair(ip, code, "", null) },
                         onOpenFiles = { onSelectTab(AppTab.FILES) },
                         onOpenSettings = { onSelectTab(AppTab.SETTINGS) }
                     )
@@ -430,6 +430,7 @@ fun PhoneSyncApp(
         // Pair / Reconnect Dialog
         var ipInput by remember(pcIp, showPairDialog) { mutableStateOf(pcIp) }
         var codeInput by remember(showPairDialog) { mutableStateOf("") }
+        var fpPrefixInput by remember(showPairDialog) { mutableStateOf("") }
         val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
             val raw = result.contents ?: return@rememberLauncherForActivityResult
             val parsed = PairUriParser.parse(raw)
@@ -439,7 +440,8 @@ fun PhoneSyncApp(
             }
             ipInput = parsed.ip
             codeInput = parsed.code
-            onPair(parsed.ip, parsed.code, onDismissPairDialog)
+            fpPrefixInput = parsed.fingerprintPrefix
+            onPair(parsed.ip, parsed.code, parsed.fingerprintPrefix, onDismissPairDialog)
         }
         OverlayDialog(
             show = showPairDialog,
@@ -473,6 +475,7 @@ fun PhoneSyncApp(
                             } else {
                                 ipInput = parsed.ip
                                 codeInput = parsed.code
+                                fpPrefixInput = parsed.fingerprintPrefix
                                 Toast.makeText(context, "已填入 IP 与配对码", Toast.LENGTH_SHORT).show()
                             }
                         },
@@ -507,7 +510,7 @@ fun PhoneSyncApp(
                             val ip = ipInput.trim()
                             val code = codeInput.trim()
                             if (code.length == 6) {
-                                onPair(ip, code, onDismissPairDialog)
+                                onPair(ip, code, fpPrefixInput, onDismissPairDialog)
                             } else {
                                 onSaveIpAndReconnect(ip)
                                 onDismissPairDialog()

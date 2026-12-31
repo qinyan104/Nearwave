@@ -18,20 +18,24 @@ import (
 	"phonesync-pc/internal/store"
 )
 
+const maxPairAttempts = 5
+
 type Server struct {
 	id         *security.DeviceIdentity
 	store      *store.Store
 	guard      *clipboard.EchoGuard
 	deviceName string
 
-	mu          sync.Mutex
-	pairCode    string
-	pairExpires time.Time
-	conns       map[*websocket.Conn]string // conn -> device_id
-	peerIPs     map[string]string          // device_id -> IP
-	lastPeerID  string
-	onClipboard func(msg protocol.SyncMessage)
-	onPhotoNew  func(peerID, peerIP string, photo protocol.PhotoPayload)
+	mu           sync.Mutex
+	pairCode     string
+	pairExpires  time.Time
+	pairAttempts int
+	trustedFPs   map[string]struct{}
+	conns        map[*websocket.Conn]string // conn -> device_id
+	peerIPs      map[string]string          // device_id -> IP
+	lastPeerID   string
+	onClipboard  func(msg protocol.SyncMessage)
+	onPhotoNew   func(peerID, peerIP string, photo protocol.PhotoPayload)
 }
 
 func NewServer(id *security.DeviceIdentity, st *store.Store, guard *clipboard.EchoGuard, deviceName string) *Server {
@@ -40,6 +44,7 @@ func NewServer(id *security.DeviceIdentity, st *store.Store, guard *clipboard.Ec
 		store:      st,
 		guard:      guard,
 		deviceName: deviceName,
+		trustedFPs: make(map[string]struct{}),
 		conns:      make(map[*websocket.Conn]string),
 		peerIPs:    make(map[string]string),
 	}
@@ -117,6 +122,7 @@ func (s *Server) StartPairingWindow(ttl time.Duration) (string, error) {
 	s.mu.Lock()
 	s.pairCode = code
 	s.pairExpires = time.Now().Add(ttl)
+	s.pairAttempts = 0
 	s.mu.Unlock()
 	return code, nil
 }
@@ -162,20 +168,43 @@ func (s *Server) BuildSyncTLSConfig() *tls.Config {
 				return fmt.Errorf("client certificate required")
 			}
 			peerFP := security.FingerprintDER(cs.PeerCertificates[0].Raw)
-			certs, err := s.store.ListTrustedDeviceCerts()
-			if err != nil {
-				return fmt.Errorf("load trusted certs: %w", err)
-			}
-			for _, pemBytes := range certs {
-				fp, err := security.FingerprintPEM(pemBytes)
-				if err == nil && fp == peerFP {
-					return nil
-				}
+			if s.isTrustedFingerprint(peerFP) {
+				return nil
 			}
 			_ = s.store.LogAudit("mtls_reject", peerFP[:12], "untrusted peer fingerprint")
 			return fmt.Errorf("untrusted peer certificate: %s", peerFP[:12])
 		},
 	}
+}
+
+func (s *Server) isTrustedFingerprint(peerFP string) bool {
+	s.mu.Lock()
+	if s.trustedFPs == nil {
+		s.trustedFPs = make(map[string]struct{})
+	}
+	_, cached := s.trustedFPs[peerFP]
+	s.mu.Unlock()
+	if cached {
+		return true
+	}
+	if s.store == nil {
+		return false
+	}
+	certs, err := s.store.ListTrustedDeviceCerts()
+	if err != nil {
+		return false
+	}
+	rebuilt := make(map[string]struct{}, len(certs))
+	for _, pemBytes := range certs {
+		if fp, err := security.FingerprintPEM(pemBytes); err == nil {
+			rebuilt[fp] = struct{}{}
+		}
+	}
+	s.mu.Lock()
+	s.trustedFPs = rebuilt
+	_, ok := s.trustedFPs[peerFP]
+	s.mu.Unlock()
+	return ok
 }
 
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
@@ -191,15 +220,31 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	valid := s.pairCode != "" && time.Now().Before(s.pairExpires) && req.PairCode == s.pairCode
+	lockedOut := false
 	if valid {
 		// One-time pairing code consumed immediately upon success.
 		s.pairCode = ""
 		s.pairExpires = time.Time{}
+		s.pairAttempts = 0
+	} else if s.pairCode != "" {
+		s.pairAttempts++
+		if s.pairAttempts >= maxPairAttempts {
+			s.pairCode = ""
+			s.pairExpires = time.Time{}
+			s.pairAttempts = 0
+			lockedOut = true
+		}
 	}
 	s.mu.Unlock()
 
 	if !valid {
-		_ = s.store.LogAudit("pair_reject", req.DeviceID, "invalid or expired pair code")
+		if s.store != nil {
+			if lockedOut {
+				_ = s.store.LogAudit("pair_lockout", req.DeviceID, "too many invalid pair attempts; code invalidated")
+			} else {
+				_ = s.store.LogAudit("pair_reject", req.DeviceID, "invalid or expired pair code")
+			}
+		}
 		writeJSON(w, http.StatusForbidden, protocol.PairResponse{OK: false, Error: "invalid or expired pair code"})
 		return
 	}
@@ -220,6 +265,12 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, protocol.PairResponse{OK: false, Error: err.Error()})
 		return
 	}
+	s.mu.Lock()
+	if s.trustedFPs == nil {
+		s.trustedFPs = make(map[string]struct{})
+	}
+	s.trustedFPs[fp] = struct{}{}
+	s.mu.Unlock()
 	_ = s.store.LogAudit("pair_ok", deviceID, fmt.Sprintf("paired %s (%s)", req.DeviceName, req.Platform))
 
 	writeJSON(w, http.StatusOK, protocol.PairResponse{

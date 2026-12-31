@@ -613,7 +613,7 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.startForegroundService(this, svc)
     }
 
-    private fun doPair(ip: String, code: String, onDone: (() -> Unit)? = null) {
+    private fun doPair(ip: String, code: String, expectedFpPrefix: String = "", onDone: (() -> Unit)? = null) {
         if (ip.isEmpty() || code.length != 6) {
             toast("请填写电脑 IP 和 6 位配对码")
             return
@@ -621,7 +621,7 @@ class MainActivity : AppCompatActivity() {
         statusText = "正在配对 $ip..."
         io.execute {
             val client = PhoneSyncClient(identityManager, localIdentity, ClipboardEchoGuard(), {}, {})
-            val res = client.pair(ip, code, "${Build.MANUFACTURER}-${Build.MODEL}")
+            val res = client.pair(ip, code, "${Build.MANUFACTURER}-${Build.MODEL}", expectedFpPrefix)
             runOnUiThread {
                 res.onSuccess { name ->
                     getSharedPreferences("phonesync", MODE_PRIVATE).edit().putString("pc_ip", ip).apply()

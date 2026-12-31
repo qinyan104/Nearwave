@@ -15,6 +15,9 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -44,7 +47,12 @@ class PhoneSyncClient(
     private val maxAutoRetries = 6
     private var reconnectRunnable: Runnable? = null
 
-    fun pair(pcIp: String, pairCode: String, deviceName: String = "Redmi-K60"): Result<String> {
+    fun pair(
+        pcIp: String,
+        pairCode: String,
+        deviceName: String = "Redmi-K60",
+        expectedFpPrefix: String = ""
+    ): Result<String> {
         return runCatching {
             val (ctx, tm) = identityManager.buildPairingSSLContext()
             val pairClient = OkHttpClient.Builder()
@@ -75,6 +83,17 @@ class PhoneSyncClient(
                     throw IllegalStateException(json.optString("error", "pairing rejected"))
                 }
                 val pcCertPem = json.getString("cert_pem")
+                val expected = expectedFpPrefix.trim().lowercase()
+                if (expected.isNotEmpty()) {
+                    val cert = CertificateFactory.getInstance("X.509")
+                        .generateCertificate(ByteArrayInputStream(pcCertPem.toByteArray(Charsets.UTF_8)))
+                    val actualFp = MessageDigest.getInstance("SHA-256")
+                        .digest(cert.encoded)
+                        .joinToString("") { "%02x".format(it) }
+                    if (!actualFp.startsWith(expected)) {
+                        throw SecurityException("PC certificate fingerprint mismatch (possible MITM)")
+                    }
+                }
                 identityManager.saveTrustedPcCert(pcCertPem)
                 json.optString("device_name", "PC")
             }

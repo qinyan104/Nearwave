@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"phonesync-pc/internal/clipboard"
 	"phonesync-pc/internal/config"
@@ -222,6 +223,10 @@ func (s *Server) handleFsFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target = filepath.Clean(target)
+	if isProtectedPCPath(target) {
+		writeAPIJSON(w, http.StatusForbidden, map[string]string{"error": "access to protected application files is denied"})
+		return
+	}
 
 	switch r.Method {
 	case http.MethodGet:
@@ -303,6 +308,38 @@ func isHiddenRemoteEntry(name string) bool {
 	return false
 }
 
+func isProtectedPCPath(target string) bool {
+	low := strings.ToLower(filepath.ToSlash(filepath.Clean(target)))
+	base := filepath.Base(low)
+	inAppDir := strings.Contains(low, "/phonesync/") || strings.Contains(low, "/nearwave/")
+	if inAppDir {
+		switch base {
+		case "key.pem", "cert.pem", "config.json":
+			return true
+		}
+		if strings.HasSuffix(base, ".db") || strings.HasSuffix(base, ".db-wal") || strings.HasSuffix(base, ".db-shm") {
+			return true
+		}
+	}
+	return strings.HasSuffix(base, ".key") && strings.Contains(low, "phonesync")
+}
+
+func uniqueFilePath(dir, safeName string) string {
+	candidate := filepath.Join(dir, safeName)
+	if _, err := os.Stat(candidate); os.IsNotExist(err) {
+		return candidate
+	}
+	ext := filepath.Ext(safeName)
+	stem := strings.TrimSuffix(safeName, ext)
+	for i := 1; i <= 999; i++ {
+		next := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
+		if _, err := os.Stat(next); os.IsNotExist(err) {
+			return next
+		}
+	}
+	return filepath.Join(dir, fmt.Sprintf("%s_%d%s", stem, time.Now().Unix(), ext))
+}
+
 func (s *Server) handleFsEntry(w http.ResponseWriter, r *http.Request) {
 	// Remote delete is intentionally disabled (least-privilege safety policy).
 	writeAPIJSON(w, http.StatusForbidden, map[string]string{"error": "remote delete is disabled by policy"})
@@ -330,7 +367,8 @@ func (s *Server) handleQuickDrop(w http.ResponseWriter, r *http.Request) {
 		writeAPIJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	dest := filepath.Join(dropDir, safeName)
+	dest := uniqueFilePath(dropDir, safeName)
+	safeName = filepath.Base(dest)
 	tmp := dest + ".phonesync.tmp"
 	f, err := os.Create(tmp)
 	if err != nil {

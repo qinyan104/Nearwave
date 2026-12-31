@@ -17,7 +17,9 @@ import java.io.FileOutputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.URLDecoder
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 
@@ -32,7 +34,14 @@ class PhoneFileServer(
     private val identityManager: DeviceIdentityManager,
     private val localIdentity: LocalIdentity
 ) {
-    private val executor = Executors.newCachedThreadPool()
+    private val executor = ThreadPoolExecutor(
+        4,
+        24,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(128),
+        ThreadPoolExecutor.CallerRunsPolicy()
+    )
     @Volatile
     private var running = false
     private var serverSocket: SSLServerSocket? = null
