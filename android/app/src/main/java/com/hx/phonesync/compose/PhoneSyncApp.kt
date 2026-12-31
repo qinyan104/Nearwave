@@ -174,10 +174,12 @@ fun PhoneSyncApp(
     onFsMkdir: (String) -> Unit,
     onToggleXposed: (Boolean) -> Unit,
     onEditPcIp: () -> Unit,
+    onUnpair: () -> Unit,
     onRequestPermissions: () -> Unit,
     onWidgetHint: () -> Unit
 ) {
     var showMkdir by remember { mutableStateOf(false) }
+    var showUnpairConfirm by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
@@ -321,6 +323,7 @@ fun PhoneSyncApp(
                         },
                         colorMode = colorMode,
                         onEditPcIp = onEditPcIp,
+                        onUnpair = { showUnpairConfirm = true },
                         onRequestPermissions = onRequestPermissions,
                         onOpenThemeSettings = { onSetSettingsSubPage(SettingsSubPage.THEME) },
                         onOpenAbout = { onSetSettingsSubPage(SettingsSubPage.ABOUT) },
@@ -519,6 +522,31 @@ fun PhoneSyncApp(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+        }
+
+        // Unpair Confirmation Dialog
+        OverlayDialog(
+            show = showUnpairConfirm,
+            title = "解除电脑配对？",
+            summary = "将清除本地保存的电脑证书并停止后台同步，之后需要重新扫码或输入配对码连接",
+            onDismissRequest = { showUnpairConfirm = false }
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(
+                    text = "取消",
+                    onClick = { showUnpairConfirm = false },
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    text = "确认解除",
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    onClick = {
+                        showUnpairConfirm = false
+                        onUnpair()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

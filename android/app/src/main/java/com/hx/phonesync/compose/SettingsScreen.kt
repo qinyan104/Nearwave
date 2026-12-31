@@ -42,6 +42,7 @@ fun SettingsScreen(
     onToggleXposed: (Boolean) -> Unit,
     colorMode: Int,
     onEditPcIp: () -> Unit,
+    onUnpair: () -> Unit,
     onRequestPermissions: () -> Unit,
     onOpenThemeSettings: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -93,6 +94,13 @@ fun SettingsScreen(
                             summary = if (pcIp.isNotEmpty()) "当前：$pcIp" else "未配置电脑 IP",
                             onClick = onEditPcIp
                         )
+                        if (pcIp.isNotEmpty()) {
+                            ArrowPreference(
+                                title = "解除电脑配对",
+                                summary = "清除本地信任证书并停止后台同步",
+                                onClick = onUnpair
+                            )
+                        }
                         SwitchPreference(
                             title = "LSPosed 无感同步",
                             summary = if (xposedEnabled) "即时生效，无需 KSU Root 授权" else "已暂停（仅小组件 / 磁贴 / 分享）",

@@ -237,6 +237,7 @@ class MainActivity : AppCompatActivity() {
                     toast(if (enabled) "已启用 LSPosed 无感同步接收" else "已暂停无感同步（无需重启）")
                 },
                 onEditPcIp = { showPairDialog = true },
+                onUnpair = ::doUnpair,
                 onRequestPermissions = ::requestNeededPermissions,
                 onWidgetHint = { toast("长按手机桌面 → 添加小组件 → 搜索 PhoneSync") }
             )
@@ -636,6 +637,21 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun doUnpair() {
+        identityManager.clearTrustedPcCert()
+        getSharedPreferences("phonesync", MODE_PRIVATE).edit().remove("pc_ip").apply()
+        remoteClient.resetClient()
+        stopService(Intent(this, PhoneSyncService::class.java))
+        pcIp = ""
+        online = false
+        statusText = "已解除配对，请重新扫码配对"
+        clipItems = emptyList()
+        drives = emptyList()
+        fsEntries = emptyList()
+        currentPath = ""
+        toast("已解除与电脑的配对")
     }
 
     private fun startSyncService(ip: String) {

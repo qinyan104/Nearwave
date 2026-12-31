@@ -192,7 +192,22 @@ class PhoneSyncClient(
                 if (ws !== webSocket) return
                 connected.set(false)
                 onConnectionChange(false)
-                Log.w("PhoneSync", "WS failure: ${t.message}")
+                val msg = t.message.orEmpty()
+                val isCertRejected = t is javax.net.ssl.SSLHandshakeException ||
+                    (t is javax.net.ssl.SSLException && (
+                        msg.contains("certificate", ignoreCase = true) ||
+                            msg.contains("bad_certificate", ignoreCase = true) ||
+                            msg.contains("unknown_ca", ignoreCase = true) ||
+                            msg.contains("alert", ignoreCase = true)
+                        ))
+                if (isCertRejected) {
+                    Log.w("PhoneSync", "mTLS handshake rejected (likely revoked by PC): $msg")
+                    wantConnected.set(false)
+                    cancelReconnect()
+                    onStatusChange("连接被拒（可能已被电脑端吊销，请重新扫码配对）")
+                    return
+                }
+                Log.w("PhoneSync", "WS failure: $msg")
                 scheduleReconnect()
             }
 

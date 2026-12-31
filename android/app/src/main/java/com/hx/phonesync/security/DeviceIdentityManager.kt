@@ -86,6 +86,12 @@ class DeviceIdentityManager(private val context: Context) {
         return runCatching { parseCertPem(peerCertFile.readText(Charsets.UTF_8)) }.getOrNull()
     }
 
+    fun clearTrustedPcCert() {
+        if (peerCertFile.exists()) {
+            peerCertFile.delete()
+        }
+    }
+
     fun buildPinnedSSLContext(local: LocalIdentity, trustedPcCert: X509Certificate): Pair<SSLContext, X509TrustManager> {
         val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
         ks.setKeyEntry("device", local.privateKey, charArrayOf(), arrayOf(local.certificate))
