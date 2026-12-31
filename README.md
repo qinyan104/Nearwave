@@ -8,6 +8,14 @@
   <b>简体中文</b> | <a href="README_EN.md">English</a>
 </p>
 
+<p align="center">
+  <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
+  <img src="https://img.shields.io/badge/Platform-Windows%2011%20%7C%20Android%2010%2B-0A84FF.svg" alt="Platform" />
+  <img src="https://img.shields.io/badge/Go-1.22%2B-00ADD8.svg" alt="Go" />
+  <img src="https://img.shields.io/badge/UI-WinUI%203%20%7C%20MIUIX%200.9.5-5C2D91.svg" alt="UI" />
+  <a href="https://github.com/qinyan104/Nearwave/actions"><img src="https://github.com/qinyan104/Nearwave/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
+
 > **Windows 11 与 Android 局域网 / 热点无感协同工具** —— 基于 Go（`mTLS 1.3`）、原生 WinUI 3、WinFsp 与 Jetpack Compose（MIUIX / HyperOS 风格）。
 
 <!-- 截图占位，后续补充脱敏截图
@@ -68,7 +76,32 @@
 2. 在手机端填入电脑当前的局域网 IPv4 地址和 6 位配对码，点击配对。
 3. 配对完成后双端通过双向证书自动记住彼此，后续无需重复配对。
 
-## 项目结构
+## 架构设计
+
+```mermaid
+flowchart LR
+    subgraph PC["Windows 11 PC"]
+        UI["WinUI 3 Tray Popover<br/>(DesktopAcrylic · Native Icons)"]
+        GO["Go Headless Daemon<br/>(mTLS 1.3 · SQLite · LoopGuard)"]
+        CLIP["Win32 Clipboard Watcher<br/>(Text · CF_HDROP · CF_DIB PNG)"]
+        DAV["WinFsp + rclone<br/>(Z:\\ Virtual Drive)"]
+        UI <-->|"127.0.0.1:48195 HTTP"| GO
+        CLIP --> GO
+        GO <-->|"127.0.0.1:48192 WebDAV"| DAV
+    end
+
+    subgraph Phone["Android 10+ (HyperOS / MIUIX 0.9.5)"]
+        APP["Compose Client<br/>(GlassTopAppBar · Monet)"]
+        SVC["Foreground Service<br/>(PhoneSyncService)"]
+        FS["Local File Server<br/>(/sdcard · DELETE 403)"]
+        LSP["Optional LSPosed Hook<br/>(Read-only · No Root)"]
+        LSP -.->|"Broadcast"| SVC
+        APP <--> SVC
+        SVC <--> FS
+    end
+
+    GO <-->|"mTLS 1.3 (:48191 / :48193 Pair)<br/>UDP :48194 Unicast Discovery"| SVC
+```
 
 ```text
 ├── pc/             # Go 无头守护进程（mTLS 1.3、SQLite、Win32 剪贴板、混合 WebDAV、UDP 发现）
