@@ -18,11 +18,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,7 +41,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -52,24 +50,23 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
-/**
- * Exact structural copy of tiann/KernelSU HomeMiuix.kt:
- * Per-page Scaffold + MiuixScrollBehavior + GlassTopAppBar(progressiveBlur = true)
- * + layerBackdrop + overscrollEffect = null + contentPadding = innerPadding.
- */
 @Composable
 fun HomeScreen(
     enableBlur: Boolean,
     bottomInnerPadding: Dp,
     online: Boolean,
+    manualDisconnect: Boolean,
     pcIp: String,
     statusText: String,
     cacheCount: Int,
     xposedEnabled: Boolean,
     onPushNow: () -> Unit,
+    onDisconnect: () -> Unit,
+    onReconnect: () -> Unit,
     onDiscoverReconnect: () -> Unit,
     onBatchSync: () -> Unit,
-    onPair: (String, String) -> Unit,
+    onOpenPairDialog: () -> Unit,
+    onUnpair: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -79,8 +76,32 @@ fun HomeScreen(
     } else null
     val colors = MiuixTheme.colorScheme
     val onlineColor = Color(0xFF34C759)
-    var ipField by remember(pcIp) { mutableStateOf(pcIp) }
-    var codeField by remember { mutableStateOf("") }
+    val pausedColor = Color(0xFFFF9F0A)
+    val paired = pcIp.isNotEmpty()
+
+    val heroTint = when {
+        online -> onlineColor
+        paired && manualDisconnect -> pausedColor
+        else -> colors.onSurfaceVariantSummary
+    }
+    val heroIcon = when {
+        online -> Icons.Rounded.CheckCircle
+        paired && manualDisconnect -> Icons.Rounded.PauseCircle
+        !paired -> Icons.Rounded.QrCodeScanner
+        else -> Icons.Rounded.CloudOff
+    }
+    val heroTitle = when {
+        online -> "已连接"
+        paired && manualDisconnect -> "已手动断开"
+        paired -> "未连接"
+        else -> "等待配对"
+    }
+    val heroSubtitle = when {
+        online -> "mTLS 1.3 · $pcIp"
+        paired && manualDisconnect -> "已暂停自动重连 · $pcIp"
+        paired -> statusText.ifEmpty { "点击重连或检查同一局域网" }
+        else -> "扫码即可与 Windows 11 建立双向信任"
+    }
 
     Scaffold(
         topBar = {
@@ -111,7 +132,7 @@ fun HomeScreen(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // StatusCard
+                        // Primary 4-state status card
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier.padding(20.dp),
@@ -122,31 +143,27 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .background((if (online) onlineColor else colors.onSurfaceVariantSummary).copy(alpha = 0.14f)),
+                                            .background(heroTint.copy(alpha = 0.14f)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = if (online) Icons.Rounded.CheckCircle else Icons.Rounded.CloudOff,
+                                            imageVector = heroIcon,
                                             contentDescription = null,
-                                            tint = if (online) onlineColor else colors.onSurfaceVariantSummary,
+                                            tint = heroTint,
                                             modifier = Modifier.size(26.dp)
                                         )
                                     }
                                     Spacer(Modifier.width(16.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            text = when {
-                                                online -> "已连接"
-                                                pcIp.isNotEmpty() -> "未连接"
-                                                else -> "等待配对"
-                                            },
+                                            text = heroTitle,
                                             fontSize = 19.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = colors.onSurface
                                         )
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = if (online && pcIp.isNotEmpty()) pcIp else statusText,
+                                            text = heroSubtitle,
                                             fontSize = 13.sp,
                                             color = colors.onSurfaceVariantSummary,
                                             maxLines = 1,
@@ -154,20 +171,27 @@ fun HomeScreen(
                                         )
                                     }
                                 }
-                                if (online) {
-                                    TextButton(
-                                        text = "推送当前剪贴板",
-                                        onClick = onPushNow,
-                                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+
+                                when {
+                                    online -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         TextButton(
-                                            text = "发现重连",
-                                            onClick = onDiscoverReconnect,
+                                            text = "推送剪贴板",
+                                            onClick = onPushNow,
                                             colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            modifier = Modifier.weight(1.3f)
+                                        )
+                                        TextButton(
+                                            text = "断开",
+                                            onClick = onDisconnect,
                                             modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    paired && manualDisconnect -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TextButton(
+                                            text = "重新连接",
+                                            onClick = onReconnect,
+                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            modifier = Modifier.weight(1.3f)
                                         )
                                         TextButton(
                                             text = "暂存剪贴板",
@@ -175,42 +199,80 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
+                                    paired -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TextButton(
+                                            text = "发现重连",
+                                            onClick = onDiscoverReconnect,
+                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            modifier = Modifier.weight(1.3f)
+                                        )
+                                        TextButton(
+                                            text = "暂存剪贴板",
+                                            onClick = onPushNow,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TextButton(
+                                            text = "扫码配对电脑",
+                                            onClick = onOpenPairDialog,
+                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            modifier = Modifier.weight(1.4f)
+                                        )
+                                        TextButton(
+                                            text = "手动输入",
+                                            onClick = onOpenPairDialog,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        if (!online) {
-                            SmallTitle(text = if (pcIp.isEmpty()) "首次配对电脑" else "快速配对 / 更换 IP")
+                        // Paired device card (symmetrical with PC tray's paired devices & revoke)
+                        if (paired) {
+                            SmallTitle(text = "已配对设备")
                             Card(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    TextField(
-                                        value = ipField,
-                                        onValueChange = { ipField = it },
-                                        label = "电脑 IP（如 192.168.43.100）",
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
+                                    MiuixIconBadge(
+                                        icon = Icons.Rounded.Computer,
+                                        tint = heroTint,
+                                        size = 36
                                     )
-                                    TextField(
-                                        value = codeField,
-                                        onValueChange = { codeField = it.take(6) },
-                                        label = "6 位一次性配对码",
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = pcIp,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = when {
+                                                online -> "已建立 mTLS 1.3 双向认证"
+                                                manualDisconnect -> "已手动断开 · 不自动重连"
+                                                else -> "已信任 · 当前离线"
+                                            },
+                                            fontSize = 12.sp,
+                                            color = colors.onSurfaceVariantSummary
+                                        )
+                                    }
                                     TextButton(
-                                        text = "建立 mTLS 双向信任",
-                                        onClick = { onPair(ipField.trim(), codeField.trim()) },
-                                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                                        modifier = Modifier.fillMaxWidth()
+                                        text = "吊销",
+                                        onClick = onUnpair
                                     )
                                 }
                             }
                         }
 
-                        // InfoCard (no redundant dividers — native miuix-preference rhythm)
+                        // Quick overview card
                         Card(modifier = Modifier.fillMaxWidth()) {
                             ArrowPreference(
                                 title = "无感同步",

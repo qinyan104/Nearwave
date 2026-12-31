@@ -133,6 +133,7 @@ fun PhoneSyncApp(
     floatingNavBar: Boolean,
     onFloatingNavBarChange: (Boolean) -> Unit,
     online: Boolean,
+    manualDisconnect: Boolean,
     pcIp: String,
     statusText: String,
     cacheCount: Int,
@@ -157,6 +158,8 @@ fun PhoneSyncApp(
     showPairDialog: Boolean,
     onDismissPairDialog: () -> Unit,
     onPushNow: () -> Unit,
+    onDisconnect: () -> Unit,
+    onReconnect: () -> Unit,
     onDiscoverReconnect: () -> Unit,
     onBatchSync: () -> Unit,
     onPair: (String, String, String, (() -> Unit)?) -> Unit,
@@ -260,6 +263,7 @@ fun PhoneSyncApp(
                         enableBlur = enableBlur,
                         bottomInnerPadding = bottomInnerPadding,
                         online = online,
+                        manualDisconnect = manualDisconnect,
                         pcIp = pcIp,
                         statusText = statusText,
                         cacheCount = cacheCount,
@@ -268,9 +272,18 @@ fun PhoneSyncApp(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onPushNow()
                         },
+                        onDisconnect = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDisconnect()
+                        },
+                        onReconnect = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onReconnect()
+                        },
                         onDiscoverReconnect = onDiscoverReconnect,
                         onBatchSync = onBatchSync,
-                        onPair = { ip, code -> onPair(ip, code, "", null) },
+                        onOpenPairDialog = onEditPcIp,
+                        onUnpair = { showUnpairConfirm = true },
                         onOpenFiles = { onSelectTab(AppTab.FILES) },
                         onOpenSettings = { onSelectTab(AppTab.SETTINGS) }
                     )

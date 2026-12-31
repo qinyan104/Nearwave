@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private var enableBlur by mutableStateOf(true)
     private var floatingNavBar by mutableStateOf(false)
     private var online by mutableStateOf(false)
+    private var manualDisconnect by mutableStateOf(false)
     private var pcIp by mutableStateOf("")
     private var statusText by mutableStateOf("未启动")
     private var cacheCount by mutableIntStateOf(0)
@@ -170,6 +171,7 @@ class MainActivity : AppCompatActivity() {
                     prefs.edit().putBoolean("floating_nav_bar", enabled).apply()
                 },
                 online = online,
+                manualDisconnect = manualDisconnect,
                 pcIp = pcIp,
                 statusText = statusText,
                 cacheCount = cacheCount,
@@ -200,12 +202,18 @@ class MainActivity : AppCompatActivity() {
                 showPairDialog = showPairDialog,
                 onDismissPairDialog = { showPairDialog = false },
                 onPushNow = ::pushCurrentClipboard,
+                onDisconnect = ::doDisconnect,
+                onReconnect = ::doReconnect,
                 onDiscoverReconnect = ::discoverAndReconnect,
                 onBatchSync = ::batchSync,
                 onPair = ::doPair,
                 onSaveIpAndReconnect = { ip ->
                     if (ip.isNotEmpty()) {
-                        prefs.edit().putString("pc_ip", ip).apply()
+                        manualDisconnect = false
+                        prefs.edit()
+                            .putString("pc_ip", ip)
+                            .putBoolean("manual_disconnect", false)
+                            .apply()
                         pcIp = ip
                         remoteClient.resetClient()
                         startSyncService(ip)
@@ -258,10 +266,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun syncRuntimeState() {
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
         online = PhoneSyncService.isOnline
+        manualDisconnect = prefs.getBoolean("manual_disconnect", false)
         statusText = PhoneSyncService.lastStatus.ifBlank { if (pcIp.isNotEmpty()) "等待连接..." else "请先配对" }
         cacheCount = runCatching { clipStore.loadAll().size }.getOrDefault(0)
-        val saved = getSharedPreferences("phonesync", MODE_PRIVATE).getString("pc_ip", "").orEmpty().trim()
+        val saved = prefs.getString("pc_ip", "").orEmpty().trim()
         if (saved.isNotEmpty() && saved != pcIp) pcIp = saved
     }
 
@@ -625,7 +635,11 @@ class MainActivity : AppCompatActivity() {
             val res = client.pair(ip, code, "${Build.MANUFACTURER}-${Build.MODEL}", expectedFpPrefix)
             runOnUiThread {
                 res.onSuccess { name ->
-                    getSharedPreferences("phonesync", MODE_PRIVATE).edit().putString("pc_ip", ip).apply()
+                    manualDisconnect = false
+                    getSharedPreferences("phonesync", MODE_PRIVATE).edit()
+                        .putString("pc_ip", ip)
+                        .putBoolean("manual_disconnect", false)
+                        .apply()
                     pcIp = ip
                     remoteClient.resetClient()
                     startSyncService(ip)
@@ -639,9 +653,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun doDisconnect() {
+        manualDisconnect = true
+        getSharedPreferences("phonesync", MODE_PRIVATE).edit().putBoolean("manual_disconnect", true).apply()
+        val intent = Intent(this, PhoneSyncService::class.java).apply {
+            action = PhoneSyncService.ACTION_DISCONNECT
+        }
+        runCatching { startService(intent) }
+        online = false
+        statusText = "已手动断开"
+        toast("已断开连接，暂停自动重连")
+    }
+
+    private fun doReconnect() {
+        if (pcIp.isEmpty()) {
+            showPairDialog = true
+            return
+        }
+        manualDisconnect = false
+        getSharedPreferences("phonesync", MODE_PRIVATE).edit().putBoolean("manual_disconnect", false).apply()
+        startSyncService(pcIp)
+        toast("正在重连 $pcIp")
+    }
+
     private fun doUnpair() {
         identityManager.clearTrustedPcCert()
-        getSharedPreferences("phonesync", MODE_PRIVATE).edit().remove("pc_ip").apply()
+        manualDisconnect = false
+        getSharedPreferences("phonesync", MODE_PRIVATE).edit()
+            .remove("pc_ip")
+            .putBoolean("manual_disconnect", false)
+            .apply()
         remoteClient.resetClient()
         stopService(Intent(this, PhoneSyncService::class.java))
         pcIp = ""

@@ -26,6 +26,7 @@ class PhoneSyncService : Service() {
 
     companion object {
         const val ACTION_START = "com.hx.phonesync.START"
+        const val ACTION_DISCONNECT = "com.hx.phonesync.DISCONNECT"
         const val ACTION_PUSH_CLIPBOARD = "com.hx.phonesync.PUSH_CLIPBOARD"
         const val ACTION_SEND_TEXT = "com.hx.phonesync.SEND_TEXT"
         const val ACTION_SYNC_BATCH = "com.hx.phonesync.SYNC_BATCH"
@@ -37,6 +38,8 @@ class PhoneSyncService : Service() {
         var lastStatus: String = "未启动"
         @Volatile
         var isOnline: Boolean = false
+        @Volatile
+        var manualDisconnect: Boolean = false
         @Volatile
         var rootStatus: String = "标准模式 / LSPosed 无感"
     }
@@ -50,7 +53,9 @@ class PhoneSyncService : Service() {
     private val echoGuard = ClipboardEchoGuard()
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            syncClient.reconnectNow()
+            if (!manualDisconnect) {
+                syncClient.reconnectNow()
+            }
         }
     }
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -99,8 +104,19 @@ class PhoneSyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+        manualDisconnect = prefs.getBoolean("manual_disconnect", false)
         startForeground(NOTIF_ID, buildNotification(lastStatus))
         when (intent?.action) {
+            ACTION_DISCONNECT -> {
+                manualDisconnect = true
+                prefs.edit().putBoolean("manual_disconnect", true).apply()
+                syncClient.disconnect()
+                isOnline = false
+                lastStatus = "已手动断开"
+                updateNotification(lastStatus)
+                WidgetUpdater.updateAll(this)
+            }
             ACTION_SEND_TEXT -> {
                 val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
                 android.util.Log.i("PhoneSyncClip", "Service ACTION_SEND_TEXT len=${text.length}")
@@ -125,6 +141,8 @@ class PhoneSyncService : Service() {
                 }
             }
             else -> {
+                manualDisconnect = false
+                prefs.edit().putBoolean("manual_disconnect", false).apply()
                 val pcIp = intent?.getStringExtra(EXTRA_PC_IP).orEmpty()
                 if (pcIp.isNotEmpty()) {
                     syncClient.connect(pcIp)

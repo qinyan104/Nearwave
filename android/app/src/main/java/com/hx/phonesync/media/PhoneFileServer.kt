@@ -148,6 +148,10 @@ class PhoneFileServer(
             return
         }
         val prefs = context.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("manual_disconnect", false)) {
+            sendJson(out, """{"ok":true,"paused":true}""", keepAlive)
+            return
+        }
         val oldIp = prefs.getString("pc_ip", "").orEmpty()
         if (ip != oldIp) {
             prefs.edit().putString("pc_ip", ip).apply()
