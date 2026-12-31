@@ -147,7 +147,7 @@ dotnet build pc-winui/PhoneSync.csproj -c Release -r win-x64
 ### Android 客户端（JDK 21 / Gradle 9.8.0 / Android SDK 37.2）
 ```powershell
 cd android
-gradle assembleDebug
+.\gradlew.bat assembleDebug   # Linux/macOS: ./gradlew assembleDebug
 ```
 
 ## Star History
