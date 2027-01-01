@@ -221,6 +221,9 @@ func cmdServe(cfg *config.Config) error {
 		defer ticker.Stop()
 		for range ticker.C {
 			if paused.Load() {
+				// Advance lastSeq while paused so secrets copied during pause
+				// are never leaked to the phone the instant sync resumes.
+				lastSeq = clipboard.SequenceNumber()
 				continue
 			}
 			seq := clipboard.SequenceNumber()
