@@ -43,6 +43,9 @@ class PhoneSyncService : Service() {
         var manualDisconnect: Boolean = false
         @Volatile
         var rootStatus: String = "标准模式 / 无障碍可选"
+        /** Live hook for the visible screen; may be called from any thread. Null while UI is away. */
+        @Volatile
+        var stateListener: ((Boolean, String) -> Unit)? = null
     }
 
     private lateinit var identityManager: DeviceIdentityManager
@@ -89,10 +92,12 @@ class PhoneSyncService : Service() {
                 lastStatus = status
                 updateNotification(status)
                 WidgetUpdater.updateAll(this)
+                stateListener?.invoke(isOnline, status)
             },
             onConnectionChange = { online ->
                 isOnline = online
                 WidgetUpdater.updateAll(this)
+                stateListener?.invoke(online, lastStatus)
             },
             onEvent = { msg -> DebugLog.log(this, "Conn", msg) }
         )

@@ -288,6 +288,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Live updates: without this the screen only noticed a connection on the next 2.5 s tick.
+        PhoneSyncService.stateListener = { isOn, status ->
+            runOnUiThread {
+                online = isOn
+                statusText = status
+            }
+        }
         syncRuntimeState()
         catchupClipboardOnForeground()
         maybeAutoConnectOnForeground()
@@ -333,6 +340,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        PhoneSyncService.stateListener = null
         uiHandler.removeCallbacks(refreshTick)
     }
 
