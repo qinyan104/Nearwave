@@ -48,7 +48,7 @@ Nearwave/
 │   ├── App.xaml / App.xaml.cs             # 入口、单实例/崩溃日志记录（crash.log）
 │   ├── MainWindow.xaml / .cs              # 亚克力托盘弹窗、剪贴板列表、二维码配对卡、设备断开/吊销 UI
 │   └── ShellFileIconProvider.cs           # SHGetFileInfoW 原生 Windows 文件图标提取
-└── android/                               # Kotlin + Jetpack Compose (MIUIX 0.9.5) + 可选 LSPosed
+└── android/                               # Kotlin + Jetpack Compose (MIUIX 0.9.5) + 无 Root 无障碍剪贴板同步
     └── app/src/main/java/com/hx/phonesync/
         ├── MainActivity.kt                # 状态汇总、直连重连+静默发现、本地缓存回退、上传/下载调度
         ├── PhoneSyncService.kt            # 前台服务、ConnectivityManager 回调、manual_disconnect 状态机
@@ -63,7 +63,9 @@ Nearwave/
         │   ├── PhoneClipboardStore.kt     # SharedPreferences("phonesync_clips") 本地 50 条去重缓存
         │   ├── PhoneSyncClient.kt         # 配对（含 fp 校验）+ mTLS WS 长连接 + 指数退避 + 1000/证书拒绝停连
         │   └── PcRemoteClient.kt          # 远程 API 客户端（下载 .part 续传 + 上传 upload-status/409 续传）
-        ├── xposed/ClipboardHookEntry.kt   # system_server 只读 Hook（免 Root 授权、异步派发广播）
+        ├── sync/ClipboardAccessibilityService.kt # 无障碍监听：复制动作识别 + 复制菜单监视 + 解锁补采
+        ├── WidgetPushActivity.kt          # 0.05s 透明 Activity：抢前台焦点合法读剪贴板（含哈希去重）
+        ├── PushClipboardTileService.kt    # 快捷磁贴 / 小组件 / 分享菜单 三个手动入口
         └── compose/                       # HomeScreen / ClipboardScreen / FilesScreen / SettingsScreen / PhoneSyncApp
 ```
 
@@ -244,12 +246,9 @@ WebSocket 文本帧统一使用 `SyncMessage`：
 ### 防回环三重机制
 1. **PC `EchoGuard`**（`loopguard.go`）：写入系统剪贴板前登记 `(sha256, now + 3000ms)`；窗口期内忽略同哈希回推。单次 Mark+Check 实测 **`0 B/op · 0 allocs`**。
 2. **Android `ClipboardEchoGuard`**：与 PC 同逻辑，窗口期 3000ms。
-3. **LSPosed Hook 源头拦截**（`ClipboardHookEntry.kt`）：
-   - 仅 Hook `com.android.server.clipboard.ClipboardService.setPrimaryClipInternalLocked`；
-   - `callerPkg == "com.hx.phonesync"` 直接跳过（防止 PC→Phone→PC 乒乓）；
-   - **只读纯内存 `item.text`**，严禁在 `mLock` 内调用可能阻塞 IPC 的 `coerceToText()`；
-   - 800ms 同文本去抖；
-   - 在独立后台单线程 `phonesync-xposed-dispatch` 上调用 `Binder.clearCallingIdentity()` 后发广播，确保绝不拖住 `system_server`。
+3. **Android 静默读取哈希去重**（`WidgetPushActivity` → `last_focus_read_hash`）：
+   - 静默读取（解锁 / 菜单关闭 / 打开 App 补采）前先比对内容 SHA-256，与上次相同直接跳过，不推送也不打扰电脑端；
+   - 手动入口（磁贴 / 小组件 / 分享）不受此限制，永远照推。
 
 ---
 
@@ -297,6 +296,9 @@ WebSocket 文本帧统一使用 `SyncMessage`：
 | GitHub Actions `v0.2.1` Android 构建静默失败 | `android-actions/setup-android@v3` 在云端 runner 报错，且 `continue-on-error: true` 掩盖了失败 | 直接使用 `ubuntu-latest` 预装 Android SDK，验证 `v0.2.2`/`v0.2.3` 全绿后移除 `continue-on-error` |
 | 手机剪贴板历史“丢失” | PC 端 `local.go`/`remote_api.go` **先 SQL `LIMIT` 再 Go 内存过滤 `source`**，电脑连续复制 >80 条后 `source=phone` 返回 0 条 | 下沉为 SQL `WHERE source_device_id != ?`（`SearchClipboardFiltered`）并加回归单测 |
 | 手机端「断开」后切网/热点握手又偷偷重连 | 缺少持久化手动断开标志，`networkCallback` 与 `pc-hello` 强行拉起连接 | 新增 `manual_disconnect` 标志 + RFC 6455 `1000` 关闭帧识别 |
+| 无障碍方案抓不到 QQ 复制 | ① `clipboard_accessibility_config.xml` 没订阅 `typeViewTextSelectionChanged`，选中文本触发从未生效；② QQ 的复制菜单只在 `TYPE_WINDOW_STATE_CHANGED` 里露出 `复制\|转发\|…` 文本，点菜单项时**一个事件都不发** | 补订阅选中事件；新增「菜单监视」：菜单出现后每 250 ms 轮询节点树（不抢焦点），菜单消失即读 |
+| MIUI 短信复制漏抓 | 它的 Toast 是「已添加到剪贴板」，不在原白名单里 | 改用通用规则（含 `复制/拷贝/copied` 或 `剪贴板/剪切板/粘贴板`，排除否定词），不再逐条枚举 |
+| 解锁补采会重复推送旧内容 | 静默读取没有比对上次结果 | `last_focus_read_hash` 哈希去重，手动入口不受限 |
 
 ---
 
@@ -313,3 +315,69 @@ WebSocket 文本帧统一使用 `SyncMessage`：
 | `FsFileDownload_16MB` | `131 ms/op` | `128 MB/s` · `60.6 KB/op` |
 
 **Android 正式签名发版**：在 GitHub Repo → Settings → Secrets 添加 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 后，`release.yml` 会自动产出签名 `Nearwave-<tag>-android-release.apk`。
+
+---
+
+## 11. 无 Root 剪贴板自动同步：检测链路与边界
+
+> 这一节解释「为什么不能直接读剪贴板」以及「那现在到底怎么读的」。
+
+### 11.1 为什么没有别的路
+
+Android 10+ 起，只有**当前拥有前台焦点的应用**可以读系统剪贴板；后台进程调用 `ClipboardManager.getPrimaryClip()` 一律返回 `null`。
+在 Redmi K60 / Android 17 / HyperOS OS4.0 上逐条实测排除：
+
+| 方案 | 结果 |
+| :--- | :--- |
+| `READ_LOGS` 偷听 `system` buffer | ❌ 正常运行时 buffer 只剩开机那一秒，`dumpsys clipboard` 也为空 |
+| Shizuku `ShizukuBinderWrapper` + `HiddenApiBypass` 调 `IClipboard` | ❌ `onTransact` 能收到事件，`getPrimaryClip` 静默返回 `null`，还会卡住系统剪贴板 |
+| Shizuku 标准 `UserService` + AIDL（KDE Connect / AirSync 架构） | ❌ uid=0 同样返回 `null`；uid=2000 下 `UserService` 绑定回调不完成 |
+| 无障碍 + 悬浮窗 + 小米「后台弹出界面」(`MIUIOP 10021`) + 透明 Activity | ✅ 实测可用，且不卡系统剪贴板 |
+| 原生手动入口（磁贴 / 小组件 / 分享菜单） | ✅ 100% 稳定，需手动点一下 |
+
+**结论**：无 Root 前提下「读」这一环没有等价物，能做的只是把「什么时候去读」的信号做全。
+
+### 11.2 两步走：听信号 → 合法读
+
+1. **听**：`ClipboardAccessibilityService` 订阅无障碍事件，只做判断，不读剪贴板。
+2. **读**：命中后拉起 `WidgetPushActivity`（透明、无动画、`noHistory`），它在拿到焦点的那一瞬间就是「前台应用」，
+   此时调用 `getPrimaryClip()` 完全合法，读完后立即 `finish()` 并 `overridePendingTransition(0, 0)`。
+
+小米额外门槛：`SYSTEM_ALERT_WINDOW` + `MIUIOP 10021`（后台弹出界面），否则后台拉不起 Activity。
+
+### 11.3 四类触发信号（全部与具体 App 无关）
+
+| 信号 | 判定 | 覆盖 |
+| :--- | :--- | :--- |
+| 点击事件 | `TYPE_VIEW_CLICKED`，文案含 复制 / 拷贝 / 剪切 / copy / cut | 标准菜单项 |
+| Toast / 播报 | `TYPE_NOTIFICATION_STATE_CHANGED` / `TYPE_ANNOUNCEMENT`，文案像复制成功 | 微信、短信、大多数 App |
+| 复制菜单窗口 | `TYPE_WINDOW_STATE_CHANGED` 的文本里有完整的「复制」标签 → 开始监视该菜单，**菜单消失即读** | QQ（点菜单项时一个事件都不发） |
+| 选中后任意操作 | `TYPE_VIEW_TEXT_SELECTION_CHANGED` 且 `fromIndex >= 0 && toIndex > fromIndex` → 武装 6 秒 | 自绘菜单、无文案按钮 |
+
+Toast 判定不靠白名单堆词，而是**通用规则**：
+包含 `复制` / `拷贝` / `copied` 或 `剪贴板` / `剪切板` / `粘贴板`，且**不含** `失败 / 无法 / 不能 / 不可 / 不支持 / 禁止 / 是否 / 确认 / 权限 / 允许 / 请` 等否定词。
+
+（该规则对照过 20 个真机已装 App 的 `resources.arsc` 字符串，外加单独下载的钉钉安装包：微信「已复制到剪切板」、
+QQ「你已成功复制到粘贴板」、抖音「已复制到剪切板」、小米便签/短信「已添加到剪贴板」、淘宝「淘口令已复制」、
+企业微信「内容已复制到到剪贴板」等全部命中。）
+
+### 11.4 三层补采（漏抓 = 延迟，而不是丢失）
+
+| 时机 | 实现 |
+| :--- | :--- |
+| 解锁屏幕 | 动态注册 `ACTION_USER_PRESENT` 广播 → 静默读一次（节流 5s） |
+| 打开咫尺 | `MainActivity.onResume` 直接读（前台应用本身就有权限，不用绕透明窗） |
+| 手动入口 | 快捷磁贴 / 桌面小组件 / 系统分享菜单 |
+
+### 11.5 去重与节流
+
+- 实时触发节流 `700 ms`，菜单监视轮询 `250 ms`、上限 `12 s`；
+- 静默读取前比对 `last_focus_read_hash`，内容没变就跳过（避免每次解锁都重复推送）；
+- 手动入口不做去重，用户点了就推。
+
+### 11.6 边界
+
+- 若某 App 复制时既不发事件、也不弹 Toast、菜单也不是窗口，则只能靠补采；
+- Google Play 对无障碍 API 的用途审核较严，本项目按**自用 / GitHub 分发**定位；
+- 调试开关：`a11y_raw_log=true` 会把所有无障碍事件原样写入 `files/debug.log`（`run-as` 可读），用于排查漏抓。
+

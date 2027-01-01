@@ -34,7 +34,7 @@
 
 ### Android Client (MIUIX `0.9.5` / HyperOS Style)
 
-| Browse PC Drives (C:\ / D:\) | Optional LSPosed Sync & Theme Settings |
+| Browse PC Drives (C:\ / D:\) | Root-free Clipboard Sync & Theme Settings |
 | :---: | :---: |
 | <img src="docs/android-files.png" width="270" alt="Android PC Files Browser" /> | <img src="docs/android-settings.png" width="270" alt="Android Settings" /> |
 
@@ -44,7 +44,7 @@ Most LAN transfer tools stop at "send a file" or "send a snippet." **Nearwave** 
 
 1. **Native `Z:\` Virtual Drive, not just upload/download** — Mounts phone storage directly into Windows Explorer via WinFsp + rclone (~**70 MB/s** sustained on local Wi-Fi), alongside hybrid cache folders (`Z:\最近拍摄`, `Z:\常用文件`).
 2. **Power-user Clipboard Sync** — Handles text, file references (`CF_HDROP`, zero RAM copy), and raw screenshots / browser-copied images (`CF_DIB` → lossless PNG) with SQLite history, SHA-256 dedup, search, pinning, offline file indicators, LRU pruning (200 MB / 30d), and a `3000 ms` loop guard.
-3. **Android 17+ Friendly Dual Modes** — Works out-of-the-box without root/Xposed via Widgets, Quick Settings tile, and Share Sheet. Power users can enable the **optional read-only LSPosed hook** (no root/KSU grant required) with an instant in-app toggle.
+3. **Android 17+ Clipboard Sync without Root** — No root, no Shizuku, no custom keyboard. An Accessibility service detects the copy action (tap / Toast / copy-menu dismissal / post-selection interaction) and a 0.05 s transparent Activity takes focus just long enough to read the clipboard legally. Missed copies are caught up on unlock or when the app opens. Widgets, Quick Settings tile and Share Sheet stay as a 100% reliable manual fallback.
 4. **Zero-Cloud & Least-Privilege Security** — Enforces **`mTLS 1.3` mutual certificate auth** with a 6-digit pairing code (5-min TTL) and **disables remote file deletion (`DELETE` → `403 Forbidden`)** on both ends to prevent accidental data loss.
 5. **Native Look & Feel** — WinUI 3 acrylic tray popover on Windows (`SHGetFileInfoW` icons + aspect-preserving previews) and MIUIX `0.9.5` on Android (`GlassTopAppBar`, Monet dynamic color, optional floating navigation bar).
 6. **Honest Scope** — Purpose-built for **Windows 11 + Android**. If you need macOS / iOS / Linux support, pair with LocalSend or KDE Connect.
@@ -55,7 +55,7 @@ Most LAN transfer tools stop at "send a file" or "send a snippet." **Nearwave** 
 | :--- | :---: | :---: | :---: | :---: |
 | Native Windows `Z:\` Drive (WinFsp) | **✅ (~70 MB/s)** | ⚠️ Partial (SFTP) | ❌ | ❌ |
 | Searchable Clipboard History + Images/Files | **✅ SQLite + PNG + `CF_HDROP`** | ⚠️ Text only | ❌ | ⚠️ Cloud/OS limited |
-| Android 17+ Background Clipboard | **✅ Optional read-only LSPosed** | ⚠️ Restricted | ❌ | ⚠️ Device limited |
+| Android 17+ Background Clipboard | **✅ Accessibility + transparent Activity (no root)** | ⚠️ Restricted | ❌ | ⚠️ Device limited |
 | Zero-Cloud Mutual Auth | **✅ `mTLS 1.3` + 6-digit code** | ⚠️ TLS | ⚠️ TLS (no pairing) | ❌ Microsoft Account |
 | Least-Privilege (Remote `DELETE` Disabled) | **✅ Both ends `403 Forbidden`** | ❌ | — | — |
 | Hotspot Auto-Reconnect & Quiet Discovery | **✅ Backoff + Unicast only** | ⚠️ mDNS broadcast | ⚠️ Multicast | ❌ |
@@ -63,7 +63,7 @@ Most LAN transfer tools stop at "send a file" or "send a snippet." **Nearwave** 
 
 ## Quick Start
 
-1. **Android**: Install the APK from **Releases**, grant Notifications, and optionally configure Battery (`No restrictions`), Autostart, and the read-only LSPosed hook (`android`).
+1. **Android**: Install the APK from **Releases**, grant Notifications, and optionally configure Battery (`No restrictions`), Autostart, plus the Accessibility service and overlay / background-popup permissions for automatic clipboard sync.
 2. **Windows 11**: *(Optional)* Install [WinFsp](https://winfsp.dev/) for `Z:\` drive mounting. Extract the Windows release zip and run `PhoneSync.exe`.
 3. **Pair**: On the same Wi-Fi / hotspot, enter your PC's LAN IPv4 and the 6-digit code shown in the tray popover settings.
 
@@ -85,8 +85,8 @@ flowchart LR
         APP["Compose Client<br/>(GlassTopAppBar · Monet)"]
         SVC["Foreground Service<br/>(PhoneSyncService)"]
         FS["Local File Server<br/>(/sdcard · DELETE 403)"]
-        LSP["Optional LSPosed Hook<br/>(Read-only · No Root)"]
-        LSP -.->|"Broadcast"| SVC
+        A11Y["Accessibility + Transparent Activity<br/>(Zero Root · Zero Shizuku)"]
+        A11Y -.->|"silent FocusRead"| SVC
         APP <--> SVC
         SVC <--> FS
     end
@@ -97,7 +97,7 @@ flowchart LR
 ```text
 ├── pc/             # Headless Go daemon (mTLS 1.3, SQLite, Win32 clipboard, hybrid WebDAV, UDP discovery)
 ├── pc-winui/       # Native Windows 11 WinUI 3 tray popover (communicates with pc/ over 127.0.0.1:48195)
-├── android/        # Kotlin + Jetpack Compose (MIUIX 0.9.5) client + optional LSPosed hook
+├── android/        # Kotlin + Jetpack Compose (MIUIX 0.9.5) client + root-free accessibility clipboard sync
 ├── docs/           # Icon, design rationale (DESIGN.md), and README assets
 └── PROTOCOL.md     # Wire protocol specification
 ```

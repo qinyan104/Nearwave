@@ -34,7 +34,7 @@
 
 ### Android 端（MIUIX `0.9.5` / HyperOS 风格）
 
-| 电脑磁盘浏览（C:\ / D:\） | LSPosed 无感同步 & 主题设置 |
+| 电脑磁盘浏览（C:\ / D:\） | 无 Root 剪贴板同步 & 主题设置 |
 | :---: | :---: |
 | <img src="docs/android-files.png" width="270" alt="Android 电脑文件浏览" /> | <img src="docs/android-settings.png" width="270" alt="Android 设置页" /> |
 
@@ -48,9 +48,9 @@
 2. **为剪贴板重度用户设计（不止同步纯文本）**
    - 同时支持文本、文件路径引用（`CF_HDROP`，零内存拷贝）以及截图/浏览器复制图片（`CF_DIB` 无损转 PNG 落盘）。
    - 自带 SQLite 历史、SHA-256 去重、搜索、置顶、失效/离线文件提示、LRU 自动清理（200 MB / 30 天）与 `3000 ms` 防回环守卫。
-3. **兼容 Android 17+ 的双模剪贴板方案**
-   - **标准模式（免 Root / 免 Xposed）**：桌面小组件、下拉快捷磁贴、系统分享菜单。
-   - **可选 LSPosed 模式**：只读后台剪贴板广播，**无需授予 Root / KSU 权限**，设置页可即时启停。
+3. **兼容 Android 17+ 的无 Root 剪贴板方案（免 Root / 免 Shizuku / 不换输入法）**
+   - **自动模式**：无障碍服务识别复制动作（点击 / Toast / 复制菜单消失 / 选中后操作），再拉起 0.05 秒透明 Activity 合法读取剪贴板；解锁与打开 App 时自动补采，内容不变不重复推送。
+   - **手动模式**：桌面小组件、下拉快捷磁贴、系统分享菜单，100% 稳定兜底。
 4. **零云端 + 最小权限安全设计**
    - 不是“局域网里谁都能连”的裸奔工具：强制 **`mTLS 1.3` 双向证书认证** + 6 位一次性配对码（5 分钟有效）+ **双端禁用远端文件删除（`DELETE` 固定返回 `403 Forbidden`）**，从协议层杜绝误删和未授权访问。
    - 自动跳过 `Z:\` 递归挂载，过滤隐藏目录与系统文件。
@@ -65,7 +65,7 @@
 | :--- | :---: | :---: | :---: | :---: |
 | Windows 原生 `Z:\` 虚拟盘（WinFsp + 混合缓存） | **✅ 原生挂载（~70 MB/s）** | ⚠️ 部分（SFTP） | ❌ | ❌ |
 | 可搜索剪贴板历史 + 截图/文件引用 | **✅ SQLite + PNG + `CF_HDROP`** | ⚠️ 仅基础文本 | ❌ | ⚠️ 依赖云端/系统限制 |
-| Android 17+ 后台无感剪贴板 | **✅ 可选只读 LSPosed（免 Root）** | ⚠️ 受系统限制 | ❌ | ⚠️ 限指定机型/系统 |
+| Android 17+ 后台无感剪贴板 | **✅ 无障碍 + 透明窗（免 Root / 免 Shizuku）** | ⚠️ 受系统限制 | ❌ | ⚠️ 限指定机型/系统 |
 | 零云端 + 双向证书鉴权 | **✅ `mTLS 1.3` + 6 位配对码** | ⚠️ TLS | ⚠️ TLS（无配对） | ❌ 依赖微软云账号 |
 | 防误删最小权限策略（禁用远端 `DELETE`） | **✅ 双端 `403 Forbidden`** | ❌ | — | — |
 | 热点网关自动重连 + 静默单播发现 | **✅ 指数退避 + 仅应答已配对设备** | ⚠️ mDNS 广播 | ⚠️ 组播发现 | ❌ |
@@ -80,7 +80,7 @@
 3. 在 HyperOS 等对后台限制较严的系统上建议设置：
    - **省电策略**：无限制
    - **自启动**：开启
-   - *（可选）* 在 **LSPosed** 中勾选本模块，作用域仅选择 `系统框架 (android)`，即可开启后台无感同步。
+   - *（可选）* 打开应用内 **无障碍自动剪贴板** 开关，并授予「无障碍服务」与「悬浮窗 / 后台弹出界面」权限，即可开启无感同步；抓不到时解锁屏幕或打开应用会自动补采。
 
 ### 2. Windows 11 端
 1. *（可选，如需 `Z:\` 手机存储盘）* 提前安装一次 [WinFsp](https://winfsp.dev/)。
@@ -111,8 +111,8 @@ flowchart LR
         APP["Compose Client<br/>(GlassTopAppBar · Monet)"]
         SVC["Foreground Service<br/>(PhoneSyncService)"]
         FS["Local File Server<br/>(/sdcard · DELETE 403)"]
-        LSP["Optional LSPosed Hook<br/>(Read-only · No Root)"]
-        LSP -.->|"Broadcast"| SVC
+        A11Y["Accessibility + Transparent Activity<br/>(Zero Root · Zero Shizuku)"]
+        A11Y -.->|"silent FocusRead"| SVC
         APP <--> SVC
         SVC <--> FS
     end
@@ -123,7 +123,7 @@ flowchart LR
 ```text
 ├── pc/             # Go 无头守护进程（mTLS 1.3、SQLite、Win32 剪贴板、混合 WebDAV、UDP 发现）
 ├── pc-winui/       # Windows 11 原生 WinUI 3 托盘壳（通过 127.0.0.1:48195 与 pc/ 通信）
-├── android/        # Kotlin + Jetpack Compose（MIUIX 0.9.5）客户端 + 可选 LSPosed 模块
+├── android/        # Kotlin + Jetpack Compose（MIUIX 0.9.5）客户端 + 无 Root 无障碍剪贴板同步
 ├── docs/           # 图标、设计决策文档（DESIGN.md）与演示图资源
 └── PROTOCOL.md     # 通信协议说明
 ```

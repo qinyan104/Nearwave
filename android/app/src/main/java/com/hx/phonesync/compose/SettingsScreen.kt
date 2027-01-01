@@ -41,7 +41,9 @@ fun SettingsScreen(
     a11yEnabled: Boolean,
     a11yReady: Boolean,
     overlayReady: Boolean,
+    catchupEnabled: Boolean,
     onToggleA11y: (Boolean) -> Unit,
+    onToggleCatchup: (Boolean) -> Unit,
     onOpenA11ySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     colorMode: Int,
@@ -109,6 +111,18 @@ fun SettingsScreen(
                             checked = a11yEnabled,
                             onCheckedChange = onToggleA11y
                         )
+                        if (a11yEnabled) {
+                            SwitchPreference(
+                                title = "解锁补采",
+                                summary = if (catchupEnabled) {
+                                    "解锁屏幕时再读一次剪贴板，补上没被实时抓到的那次复制（内容未变不重复推送）"
+                                } else {
+                                    "已关闭：只依赖实时触发，漏抓即错过"
+                                },
+                                checked = catchupEnabled,
+                                onCheckedChange = onToggleCatchup
+                            )
+                        }
                         if (a11yEnabled && !a11yReady) {
                             ArrowPreference(
                                 title = "开启无障碍服务",

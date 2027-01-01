@@ -140,6 +140,7 @@ fun PhoneSyncApp(
     a11yEnabled: Boolean,
     a11yReady: Boolean,
     overlayReady: Boolean,
+    catchupEnabled: Boolean,
     deviceId: String,
     fingerprint: String,
     clipItems: List<RemoteClipboardEntry>,
@@ -178,6 +179,7 @@ fun PhoneSyncApp(
     onFsUploadClick: () -> Unit,
     onFsMkdir: (String) -> Unit,
     onToggleA11y: (Boolean) -> Unit,
+    onToggleCatchup: (Boolean) -> Unit,
     onOpenA11ySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onEditPcIp: () -> Unit,
@@ -357,9 +359,14 @@ fun PhoneSyncApp(
                         a11yEnabled = a11yEnabled,
                         a11yReady = a11yReady,
                         overlayReady = overlayReady,
+                        catchupEnabled = catchupEnabled,
                         onToggleA11y = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onToggleA11y(it)
+                        },
+                        onToggleCatchup = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleCatchup(it)
                         },
                         onOpenA11ySettings = onOpenA11ySettings,
                         onOpenOverlaySettings = onOpenOverlaySettings,

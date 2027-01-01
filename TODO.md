@@ -22,6 +22,7 @@
 - [x] Bidirectional resumable file transfers (download `.part` + `Range`, upload `upload-status` + `offset/total` + `409 Conflict`)
 - [x] Redesigned Android HomeScreen (4-state card, direct reconnect with silent UDP fallback, decluttered SettingsScreen)
 - [x] Architecture & design review summary (`docs/ARCHITECTURE.md`)
+- [x] Zero-root clipboard detection hardened: 4 app-agnostic triggers (click / Toast / copy-menu dismissal / post-selection), generic Toast rule instead of a vendor word list, unlock + app-open catch-up, SHA-256 silent-read dedup; verified on WeChat / QQ / MIUI SMS
 
 ## Next
 - [ ] Real-world daily dogfooding on HyperOS + Windows 11 (collect real friction & bugs before adding new features)

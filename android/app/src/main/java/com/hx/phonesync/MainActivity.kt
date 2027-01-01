@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private var a11yEnabled by mutableStateOf(false)
     private var a11yReady by mutableStateOf(false)
     private var overlayReady by mutableStateOf(false)
+    private var catchupEnabled by mutableStateOf(true)
 
     private var clipItems by mutableStateOf<List<RemoteClipboardEntry>>(emptyList())
     private var clipQuery by mutableStateOf("")
@@ -119,6 +120,7 @@ class MainActivity : AppCompatActivity() {
         }
         pcIp = prefs.getString("pc_ip", "").orEmpty().trim()
         a11yEnabled = prefs.getBoolean("a11y_sync_enabled", false)
+        catchupEnabled = prefs.getBoolean("a11y_catchup_enabled", true)
         colorMode = prefs.getInt("color_mode", 0)
         enableMonet = prefs.getBoolean("enable_monet", false)
         enableBlur = prefs.getBoolean("enable_blur", true)
@@ -182,6 +184,7 @@ class MainActivity : AppCompatActivity() {
                 a11yEnabled = a11yEnabled,
                 a11yReady = a11yReady,
                 overlayReady = overlayReady,
+                catchupEnabled = catchupEnabled,
                 deviceId = localIdentity.deviceId,
                 fingerprint = localIdentity.fingerprint,
                 clipItems = clipItems,
@@ -258,6 +261,12 @@ class MainActivity : AppCompatActivity() {
                     runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                         .onFailure { toast("无法打开无障碍设置") }
                 },
+                onToggleCatchup = { enabled ->
+                    catchupEnabled = enabled
+                    prefs.edit().putBoolean("a11y_catchup_enabled", enabled).apply()
+                    toast(if (enabled) "已开启解锁补采" else "已关闭解锁补采")
+                    syncRuntimeState()
+                },
                 onOpenOverlaySettings = {
                     runCatching {
                         startActivity(
@@ -277,8 +286,32 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         syncRuntimeState()
+        catchupClipboardOnForeground()
         uiHandler.removeCallbacks(refreshTick)
         uiHandler.postDelayed(refreshTick, 2500L)
+    }
+
+    /**
+     * Last-resort catch-up: while we are in the foreground we may read the clipboard directly,
+     * so anything the accessibility triggers missed still gets pushed when the user opens the app.
+     * Deduped against the last read so nothing is pushed twice.
+     */
+    private fun catchupClipboardOnForeground() {
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+        if (!prefs.getBoolean("a11y_sync_enabled", false)) return
+        val text = runCatching {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        }.getOrDefault("")
+        if (text.isEmpty()) return
+        val hash = runCatching {
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(text.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+        }.getOrNull() ?: return
+        if (hash == prefs.getString("last_focus_read_hash", "")) return
+        prefs.edit().putString("last_focus_read_hash", hash).apply()
+        sendTextToService(text)
     }
 
     override fun onPause() {
@@ -293,6 +326,7 @@ class MainActivity : AppCompatActivity() {
         a11yEnabled = prefs.getBoolean("a11y_sync_enabled", false)
         a11yReady = ClipboardAccessibilityService.isEnabledInSettings(this)
         overlayReady = ClipboardAccessibilityService.canDrawOverlays(this)
+        catchupEnabled = prefs.getBoolean("a11y_catchup_enabled", true)
         statusText = PhoneSyncService.lastStatus.ifBlank { if (pcIp.isNotEmpty()) "等待连接..." else "请先配对" }
         cacheCount = runCatching { clipStore.loadAll().size }.getOrDefault(0)
         val saved = prefs.getString("pc_ip", "").orEmpty().trim()
