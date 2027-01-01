@@ -1,5 +1,6 @@
 package com.hx.phonesync.compose
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,11 +30,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hx.phonesync.R
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -142,19 +146,24 @@ fun HomeScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (paired) {
-                                        Box(modifier = Modifier.size(48.dp)) {
-                                            MiuixIconBadge(
-                                                icon = Icons.Rounded.Computer,
-                                                tint = colors.onSurfaceVariantSummary,
-                                                size = 46
+                                        Box(modifier = Modifier.size(56.dp)) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.device_laptop),
+                                                contentDescription = heroTitle,
+                                                contentScale = ContentScale.Fit,
+                                                alpha = if (online) 1f else 0.72f,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .align(Alignment.Center)
                                             )
                                             Box(
                                                 modifier = Modifier
                                                     .size(13.dp)
                                                     .align(Alignment.BottomEnd)
+                                                    .padding(1.dp)
                                                     .clip(CircleShape)
                                                     .background(heroTint)
-                                                    .border(2.5.dp, colors.surfaceContainer, CircleShape)
+                                                    .border(2.dp, colors.surfaceContainer, CircleShape)
                                             )
                                         }
                                     } else {
