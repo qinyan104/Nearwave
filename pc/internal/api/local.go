@@ -104,7 +104,7 @@ func NewLocalHandler(
 		if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= 300 {
 			limit = l
 		}
-		rows, err := st.SearchClipboard(q, limit)
+		rows, err := st.SearchClipboardFiltered(q, src, id.DeviceID, limit)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -112,12 +112,6 @@ func NewLocalHandler(
 		out := make([]ClipboardItem, 0, len(rows))
 		for _, row := range rows {
 			isPhone := row.SourceDeviceID != id.DeviceID
-			if src == "phone" && !isPhone {
-				continue
-			}
-			if src == "pc" && isPhone {
-				continue
-			}
 			avail := true
 			if row.LocalPath != "" {
 				if _, statErr := os.Stat(row.LocalPath); statErr != nil {

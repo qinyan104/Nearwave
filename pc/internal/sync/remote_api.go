@@ -71,7 +71,7 @@ func (s *Server) handleRemoteClipboard(w http.ResponseWriter, r *http.Request) {
 	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= 300 {
 		limit = l
 	}
-	rows, err := s.store.SearchClipboard(q, limit)
+	rows, err := s.store.SearchClipboardFiltered(q, src, s.id.DeviceID, limit)
 	if err != nil {
 		writeAPIJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -79,12 +79,6 @@ func (s *Server) handleRemoteClipboard(w http.ResponseWriter, r *http.Request) {
 	out := make([]RemoteClipboardItem, 0, len(rows))
 	for _, row := range rows {
 		isPhone := row.SourceDeviceID != s.id.DeviceID
-		if src == "phone" && !isPhone {
-			continue
-		}
-		if src == "pc" && isPhone {
-			continue
-		}
 		out = append(out, RemoteClipboardItem{
 			ID:        row.ID,
 			IsPhone:   isPhone,

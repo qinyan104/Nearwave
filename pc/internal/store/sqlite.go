@@ -197,30 +197,45 @@ func (s *Store) InsertClipboardBatch(sourceDeviceID string, items []ClipboardEnt
 }
 
 func (s *Store) SearchClipboard(query string, limit int) ([]ClipboardEntry, error) {
+	return s.SearchClipboardFiltered(query, "all", "", limit)
+}
+
+// SearchClipboardFiltered applies text and source filters in SQL BEFORE LIMIT
+// so newer PC entries never starve older phone entries (and vice versa).
+func (s *Store) SearchClipboardFiltered(query, source, selfDeviceID string, limit int) ([]ClipboardEntry, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if query == "" {
-		rows, err = s.db.Query(`
-			SELECT id, source_device_id, mime, sha256, text_content, local_path, size_bytes, pinned, created_at, updated_at
-			FROM clipboard_history
-			ORDER BY pinned DESC, updated_at DESC
-			LIMIT ?
-		`, limit)
-	} else {
-		like := "%" + query + "%"
-		rows, err = s.db.Query(`
-			SELECT id, source_device_id, mime, sha256, text_content, local_path, size_bytes, pinned, created_at, updated_at
-			FROM clipboard_history
-			WHERE text_content LIKE ?
-			ORDER BY pinned DESC, updated_at DESC
-			LIMIT ?
-		`, like, limit)
+	var conds []string
+	var args []any
+	if query != "" {
+		conds = append(conds, "text_content LIKE ?")
+		args = append(args, "%"+query+"%")
 	}
+	switch source {
+	case "phone":
+		if selfDeviceID != "" {
+			conds = append(conds, "source_device_id != ?")
+			args = append(args, selfDeviceID)
+		}
+	case "pc":
+		if selfDeviceID != "" {
+			conds = append(conds, "source_device_id = ?")
+			args = append(args, selfDeviceID)
+		}
+	}
+	whereClause := ""
+	if len(conds) > 0 {
+		whereClause = "WHERE " + strings.Join(conds, " AND ")
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(`
+		SELECT id, source_device_id, mime, sha256, text_content, local_path, size_bytes, pinned, created_at, updated_at
+		FROM clipboard_history
+		`+whereClause+`
+		ORDER BY pinned DESC, updated_at DESC
+		LIMIT ?
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
