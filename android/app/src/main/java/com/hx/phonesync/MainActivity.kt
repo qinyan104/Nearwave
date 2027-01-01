@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private var online by mutableStateOf(false)
     private var manualDisconnect by mutableStateOf(false)
     private var pcIp by mutableStateOf("")
+    private var pcName by mutableStateOf("")
     private var statusText by mutableStateOf("未启动")
     private var cacheCount by mutableIntStateOf(0)
     private var a11yEnabled by mutableStateOf(false)
@@ -122,6 +123,7 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("root_mode", false).apply()
         }
         pcIp = prefs.getString("pc_ip", "").orEmpty().trim()
+        pcName = prefs.getString("pc_name", "").orEmpty().trim()
         a11yEnabled = prefs.getBoolean("a11y_sync_enabled", false)
         catchupEnabled = prefs.getBoolean("a11y_catchup_enabled", true)
         colorMode = prefs.getInt("color_mode", 0)
@@ -182,6 +184,7 @@ class MainActivity : AppCompatActivity() {
                 online = online,
                 manualDisconnect = manualDisconnect,
                 pcIp = pcIp,
+                pcName = pcName,
                 statusText = statusText,
                 cacheCount = cacheCount,
                 a11yEnabled = a11yEnabled,
@@ -293,9 +296,11 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 online = isOn
                 statusText = status
+                if (isOn) refreshPcNameIfNeeded()
             }
         }
         syncRuntimeState()
+        if (online) refreshPcNameIfNeeded()
         catchupClipboardOnForeground()
         maybeAutoConnectOnForeground()
         uiHandler.removeCallbacks(refreshTick)
@@ -718,15 +723,18 @@ class MainActivity : AppCompatActivity() {
             val res = client.pair(ip, code, "${Build.MANUFACTURER}-${Build.MODEL}", expectedFpPrefix)
             runOnUiThread {
                 res.onSuccess { name ->
+                    val cleanName = name.trim()
                     manualDisconnect = false
                     getSharedPreferences("phonesync", MODE_PRIVATE).edit()
                         .putString("pc_ip", ip)
+                        .putString("pc_name", cleanName)
                         .putBoolean("manual_disconnect", false)
                         .apply()
                     pcIp = ip
+                    pcName = cleanName
                     remoteClient.resetClient()
                     startSyncService(ip, trigger = "pair")
-                    toast("已与 $name 建立 mTLS 双向信任")
+                    toast("已与 ${cleanName.ifBlank { ip }} 建立 mTLS 双向信任")
                     onDone?.invoke()
                 }.onFailure { err ->
                     statusText = "配对失败: ${err.message}"
@@ -780,11 +788,13 @@ class MainActivity : AppCompatActivity() {
         manualDisconnect = false
         getSharedPreferences("phonesync", MODE_PRIVATE).edit()
             .remove("pc_ip")
+            .remove("pc_name")
             .putBoolean("manual_disconnect", false)
             .apply()
         remoteClient.resetClient()
         stopService(Intent(this, PhoneSyncService::class.java))
         pcIp = ""
+        pcName = ""
         online = false
         statusText = "已解除配对，请重新扫码配对"
         clipItems = emptyList()
@@ -792,6 +802,27 @@ class MainActivity : AppCompatActivity() {
         fsEntries = emptyList()
         currentPath = ""
         toast("已解除与电脑的配对")
+    }
+
+    private var lastPcNameFetchAt = 0L
+
+    private fun refreshPcNameIfNeeded() {
+        val ip = pcIp.trim()
+        if (ip.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (pcName.isNotBlank() && now - lastPcNameFetchAt < 60_000L) return
+        if (now - lastPcNameFetchAt < 5_000L) return
+        lastPcNameFetchAt = now
+        io.execute {
+            remoteClient.fetchDeviceName(ip).onSuccess { name ->
+                if (name.isNotBlank() && name != pcName) {
+                    getSharedPreferences("phonesync", MODE_PRIVATE).edit()
+                        .putString("pc_name", name)
+                        .apply()
+                    runOnUiThread { pcName = name }
+                }
+            }
+        }
     }
 
     private fun startSyncService(ip: String, trigger: String = "manual") {

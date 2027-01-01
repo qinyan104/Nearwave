@@ -1,6 +1,7 @@
 package com.hx.phonesync.compose
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +58,7 @@ fun HomeScreen(
     online: Boolean,
     manualDisconnect: Boolean,
     pcIp: String,
+    pcName: String,
     statusText: String,
     cacheCount: Int,
     a11yEnabled: Boolean,
@@ -241,15 +243,25 @@ fun HomeScreen(
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    MiuixIconBadge(
-                                        icon = Icons.Rounded.Computer,
-                                        tint = heroTint,
-                                        size = 36
-                                    )
+                                    Box(modifier = Modifier.size(40.dp)) {
+                                        MiuixIconBadge(
+                                            icon = Icons.Rounded.Computer,
+                                            tint = heroTint,
+                                            size = 38
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(11.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(heroTint)
+                                                .border(2.dp, colors.surface, CircleShape)
+                                        )
+                                    }
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            text = pcIp,
+                                            text = pcName.ifBlank { pcIp },
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = colors.onSurface,
@@ -258,12 +270,14 @@ fun HomeScreen(
                                         )
                                         Text(
                                             text = when {
-                                                online -> "已建立 mTLS 1.3 双向认证"
-                                                manualDisconnect -> "已手动断开 · 不自动重连"
-                                                else -> "已信任 · 当前离线"
+                                                online -> "$pcIp · 在线"
+                                                manualDisconnect -> "$pcIp · 已手动断开"
+                                                else -> "$pcIp · 当前离线"
                                             },
                                             fontSize = 12.sp,
-                                            color = colors.onSurfaceVariantSummary
+                                            color = colors.onSurfaceVariantSummary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     TextButton(

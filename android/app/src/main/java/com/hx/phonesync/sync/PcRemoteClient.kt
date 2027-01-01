@@ -74,6 +74,18 @@ class PcRemoteClient(
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    fun fetchDeviceName(pcIp: String): Result<String> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/ping"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val o = JSONObject(resp.body?.string().orEmpty())
+                o.optString("device_name").trim()
+            }
+        }
+    }
+
     fun fetchClipboard(pcIp: String, query: String = "", source: String = "all", limit: Int = 80): Result<List<RemoteClipboardEntry>> {
         return runCatching {
             val url = "${baseUrl(pcIp)}/api/v1/clipboard?q=${enc(query)}&source=${enc(source)}&limit=$limit"
