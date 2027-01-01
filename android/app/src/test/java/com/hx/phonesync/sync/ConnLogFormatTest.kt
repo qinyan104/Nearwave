@@ -91,6 +91,7 @@ class ConnLogFormatTest {
         assertEquals("电脑端发起连接", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=pc"))
         assertEquals("配对完成后连接电脑", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=pair"))
         assertEquals("自动连接电脑", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=auto"))
+        assertEquals("打开应用时自动连接", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=app"))
     }
 
     @Test

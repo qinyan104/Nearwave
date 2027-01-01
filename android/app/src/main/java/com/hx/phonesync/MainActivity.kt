@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private var a11yReady by mutableStateOf(false)
     private var overlayReady by mutableStateOf(false)
     private var catchupEnabled by mutableStateOf(true)
+    private var lastAutoConnectAt = 0L
 
     private var clipItems by mutableStateOf<List<RemoteClipboardEntry>>(emptyList())
     private var clipQuery by mutableStateOf("")
@@ -289,8 +290,26 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         syncRuntimeState()
         catchupClipboardOnForeground()
+        maybeAutoConnectOnForeground()
         uiHandler.removeCallbacks(refreshTick)
         uiHandler.postDelayed(refreshTick, 2500L)
+    }
+
+    /**
+     * Opening the app is a good moment to try one direct connection if we are not connected yet
+     * (after a reboot, a dead process, or a network that came back). Skipped when the user chose
+     * 断开, and throttled so quick resume/pause cycles don't stack attempts.
+     */
+    private fun maybeAutoConnectOnForeground() {
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+        if (prefs.getBoolean("manual_disconnect", false)) return
+        if (online || PhoneSyncService.isOnline) return
+        val saved = prefs.getString("pc_ip", "").orEmpty().trim()
+        if (saved.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoConnectAt < 5_000L) return
+        lastAutoConnectAt = now
+        startSyncService(saved, trigger = "app")
     }
 
     /**
