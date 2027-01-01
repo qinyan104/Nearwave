@@ -92,7 +92,8 @@ class PhoneSyncService : Service() {
             onConnectionChange = { online ->
                 isOnline = online
                 WidgetUpdater.updateAll(this)
-            }
+            },
+            onEvent = { msg -> DebugLog.log(this, "Conn", msg) }
         )
         fileServer = PhoneFileServer(this, identityManager, local)
         photoObserver = HotPhotoObserver(this) { event ->

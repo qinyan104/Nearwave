@@ -31,7 +31,9 @@ class PhoneSyncClient(
     private val echoGuard: ClipboardEchoGuard,
     private val onRemoteClipboard: (String) -> Unit,
     private val onStatusChange: (String) -> Unit,
-    private val onConnectionChange: (Boolean) -> Unit = {}
+    private val onConnectionChange: (Boolean) -> Unit = {},
+    /** Connection lifecycle trace (DebugLog), so a silent drop can be dated afterwards. */
+    private val onEvent: (String) -> Unit = {}
 ) {
     private var webSocket: WebSocket? = null
     private var client: OkHttpClient? = null
@@ -46,6 +48,8 @@ class PhoneSyncClient(
     private var failCount: Int = 0
     private val maxAutoRetries = 6
     private var reconnectRunnable: Runnable? = null
+    /** Last time a socket was actually opened — guards against duplicate immediate attempts. */
+    private var lastAttemptAt = 0L
 
     fun pair(
         pcIp: String,
@@ -106,19 +110,37 @@ class PhoneSyncClient(
         if (connected.get() && targetIp == newIp && webSocket != null) {
             return
         }
+        // Repeated ACTION_START while a socket is already being opened must not stack attempts.
+        if (targetIp == newIp && System.currentTimeMillis() - lastAttemptAt < 1500L) {
+            onEvent("connect ignored (attempt in flight) ip=$newIp")
+            return
+        }
         targetIp = newIp
         wantConnected.set(true)
         failCount = 0
         backoffMs = 2000L
+        onEvent("connect ip=$newIp")
         openSocket()
     }
 
+    /** Called when the default network changes (Wi-Fi <-> cellular, hotspot). */
     fun reconnectNow() {
         if (!wantConnected.get() || targetIp.isBlank()) return
         if (connected.get() && webSocket != null) return
+        // Network callbacks can flap (MIUI fires onAvailable on every switch). Attempting a
+        // reconnect on each one is what looked like "疯狂重连"; take at most one per 5 s.
+        val now = System.currentTimeMillis()
+        if (now - lastAttemptAt < 5_000L) {
+            onEvent("network reconnect ignored (recent attempt)")
+            return
+        }
         cancelReconnect()
-        failCount = 0
-        backoffMs = 2000L
+        // Resume only if auto-retry had given up; otherwise keep the backoff progression.
+        if (failCount > maxAutoRetries) {
+            failCount = 0
+            backoffMs = 2000L
+        }
+        onEvent("network reconnect")
         openSocket()
     }
 
@@ -129,6 +151,8 @@ class PhoneSyncClient(
             return
         }
         cancelReconnect()
+        lastAttemptAt = System.currentTimeMillis()
+        onEvent("openSocket ip=$ip")
         val old = webSocket
         webSocket = null
         connected.set(false)
@@ -159,6 +183,7 @@ class PhoneSyncClient(
                 backoffMs = 2000L
                 onConnectionChange(true)
                 Log.i("PhoneSync", "mTLS WS connected to $ip")
+                onEvent("connected ip=$ip")
                 onStatusChange("已连接 (mTLS 1.3): $ip")
             }
 
@@ -208,6 +233,7 @@ class PhoneSyncClient(
                     return
                 }
                 Log.w("PhoneSync", "WS failure: $msg")
+                onEvent("failure: ${t.javaClass.simpleName} $msg")
                 scheduleReconnect()
             }
 
@@ -216,6 +242,7 @@ class PhoneSyncClient(
                 connected.set(false)
                 onConnectionChange(false)
                 Log.i("PhoneSync", "WS closed: $code $reason")
+                onEvent("closed code=$code reason=$reason")
                 if (code == 1000) {
                     // Explicit normal closure from peer ("断开（保留配对）"): do not auto-reconnect.
                     wantConnected.set(false)
@@ -237,12 +264,15 @@ class PhoneSyncClient(
         failCount++
         if (failCount > maxAutoRetries) {
             Log.i("PhoneSync", "Auto-reconnect paused after $maxAutoRetries failures")
+            onEvent("auto-reconnect paused after $maxAutoRetries failures")
             onStatusChange("未连接（已暂停重连，切网或点连接恢复）")
             return
         }
         val delay = backoffMs
         backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
-        onStatusChange("断开，${delay / 1000}s 后重试 ($failCount/$maxAutoRetries)")
+        val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        onEvent("retry in ${delay}ms ($failCount/$maxAutoRetries)")
+        onStatusChange("$clock 断开，${delay / 1000}s 后重试 ($failCount/$maxAutoRetries)")
         val r = Runnable {
             if (wantConnected.get()) openSocket()
         }
