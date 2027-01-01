@@ -329,32 +329,27 @@ private fun FrontLaptopDeviceFrame(
 
     Box(
         modifier = Modifier
-            .width(64.dp)
-            .height(48.dp),
+            .width(70.dp)
+            .height(44.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.alpha(if (online) 1f else 0.78f)
+            modifier = Modifier.alpha(if (online) 1f else 0.72f)
         ) {
-            // Lid / display bezel
+            // Wide 16:9-ish laptop lid (slim dark bezel, no extra outer ring)
             Box(
                 modifier = Modifier
-                    .width(54.dp)
-                    .height(35.dp)
-                    .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 1.dp, bottomEnd = 1.dp))
-                    .background(Color(0xFF1F2329))
-                    .border(
-                        width = 1.dp,
-                        color = Color(0xFFD0D5DC),
-                        shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 1.dp, bottomEnd = 1.dp)
-                    )
-                    .padding(start = 2.5.dp, end = 2.5.dp, top = 3.dp, bottom = 2.5.dp)
+                    .width(56.dp)
+                    .height(33.dp)
+                    .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 1.dp, bottomEnd = 1.dp))
+                    .background(Color(0xFF1C2026))
+                    .padding(start = 2.dp, end = 2.dp, top = 2.5.dp, bottom = 2.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(2.dp))
+                        .clip(RoundedCornerShape(1.5.dp))
                         .background(fallbackBrush)
                 ) {
                     if (imageBitmap != null) {
@@ -366,46 +361,36 @@ private fun FrontLaptopDeviceFrame(
                         )
                     }
                 }
-                // Subtle webcam dot
+                // Tiny webcam dot
                 Box(
                     modifier = Modifier
-                        .size(2.dp)
+                        .size(1.8.dp)
                         .align(Alignment.TopCenter)
                         .clip(CircleShape)
-                        .background(Color(0xFF4A5058))
+                        .background(Color(0xFF525862))
                 )
             }
-            // Brushed silver laptop base lip + center notch
+            // Clear wider laptop base / hinge deck so it reads unmistakably as a laptop, not a tablet
             Box(
                 modifier = Modifier
-                    .width(62.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp, topStart = 0.5.dp, topEnd = 0.5.dp))
+                    .width(68.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(bottomStart = 3.5.dp, bottomEnd = 3.5.dp, topStart = 0.5.dp, topEnd = 0.5.dp))
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xFFE5E9EE), Color(0xFFBFC6CF))
+                            listOf(Color(0xFFD5DBE3), Color(0xFF9EA7B3))
                         )
                     )
             ) {
                 Box(
                     modifier = Modifier
-                        .width(10.dp)
-                        .height(1.5.dp)
+                        .width(12.dp)
+                        .height(1.8.dp)
                         .align(Alignment.TopCenter)
                         .clip(RoundedCornerShape(bottomStart = 1.dp, bottomEnd = 1.dp))
-                        .background(Color(0xFF9EA6B2))
+                        .background(Color(0xFF7B8491))
                 )
             }
         }
-
-        // Status dot overlay
-        Box(
-            modifier = Modifier
-                .size(12.dp)
-                .align(Alignment.BottomEnd)
-                .clip(CircleShape)
-                .background(statusColor)
-                .border(2.dp, dotBorderColor, CircleShape)
-        )
     }
 }

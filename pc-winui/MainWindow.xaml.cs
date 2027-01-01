@@ -468,24 +468,12 @@ public sealed partial class MainWindow : Window
 
                 var badgeHost = new Grid
                 {
-                    Width = 42,
+                    Width = 36,
                     Height = 52,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 var deviceImg = CreateDeviceVisual(d.Platform, d.Connected);
-                var statusDot = new Microsoft.UI.Xaml.Shapes.Ellipse
-                {
-                    Width = 11,
-                    Height = 11,
-                    Fill = d.Connected ? GetThemeBrush("SystemFillColorSuccessBrush") : GetThemeBrush("SystemFillColorNeutralBrush"),
-                    Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x2B, 0x2B, 0x2B)),
-                    StrokeThickness = 2,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    Margin = new Thickness(0, 0, 1, 1)
-                };
                 badgeHost.Children.Add(deviceImg);
-                badgeHost.Children.Add(statusDot);
 
                 var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 infoStack.Children.Add(new TextBlock
@@ -587,14 +575,14 @@ public sealed partial class MainWindow : Window
         {
             var outer = new Border
             {
-                Width = 30,
-                Height = 50,
-                CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x1A, 0x1D, 0x22)),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xE6, 0xEA, 0xF0)),
-                BorderThickness = new Thickness(1.5),
+                Width = 27,
+                Height = 51,
+                CornerRadius = new CornerRadius(5),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x18, 0x1A, 0x1F)),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.75),
                 Padding = new Thickness(1.5),
-                Opacity = connected ? 1.0 : 0.78,
+                Opacity = connected ? 1.0 : 0.72,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -602,7 +590,7 @@ public sealed partial class MainWindow : Window
             var screen = new Grid();
             var screenClip = new Border
             {
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = new CornerRadius(3.5),
                 Background = new LinearGradientBrush
                 {
                     StartPoint = new Windows.Foundation.Point(0, 0),
@@ -630,8 +618,8 @@ public sealed partial class MainWindow : Window
             screen.Children.Add(screenClip);
             screen.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
             {
-                Width = 3,
-                Height = 3,
+                Width = 2.5,
+                Height = 2.5,
                 Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x16, 0x18, 0x1C)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
