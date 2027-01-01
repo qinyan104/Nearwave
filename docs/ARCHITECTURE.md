@@ -299,6 +299,7 @@ WebSocket 文本帧统一使用 `SyncMessage`：
 | 无障碍方案抓不到 QQ 复制 | ① `clipboard_accessibility_config.xml` 没订阅 `typeViewTextSelectionChanged`，选中文本触发从未生效；② QQ 的复制菜单只在 `TYPE_WINDOW_STATE_CHANGED` 里露出 `复制\|转发\|…` 文本，点菜单项时**一个事件都不发** | 补订阅选中事件；新增「菜单监视」：菜单出现后每 250 ms 轮询节点树（不抢焦点），菜单消失即读 |
 | MIUI 短信复制漏抓 | 它的 Toast 是「已添加到剪贴板」，不在原白名单里 | 改用通用规则（含 `复制/拷贝/copied` 或 `剪贴板/剪切板/粘贴板`，排除否定词），不再逐条枚举 |
 | 解锁补采会重复推送旧内容 | 静默读取没有比对上次结果 | `last_focus_read_hash` 哈希去重，手动入口不受限 |
+| 复制菜单刚弹出就被关掉 | 监视器只看 `rootInActiveWindow`，而弹窗是独立窗口、活跃窗口仍是下面的聊天页 → 第一次轮询（250 ms）就误判「菜单已关闭」并拉起透明窗，抢焦点反而把菜单关了 | 改为扫描 `getWindows()` 全部窗口（需 `flagRetrieveInteractiveWindows`）；菜单必须被真正看到过一次才允许判「已关闭」，并加 1.5 s 宽限期；菜单监视期间屏蔽 armed 类触发 |
 
 ---
 
@@ -351,7 +352,7 @@ Android 10+ 起，只有**当前拥有前台焦点的应用**可以读系统剪�
 | :--- | :--- | :--- |
 | 点击事件 | `TYPE_VIEW_CLICKED`，文案含 复制 / 拷贝 / 剪切 / copy / cut | 标准菜单项 |
 | Toast / 播报 | `TYPE_NOTIFICATION_STATE_CHANGED` / `TYPE_ANNOUNCEMENT`，文案像复制成功 | 微信、短信、大多数 App |
-| 复制菜单窗口 | `TYPE_WINDOW_STATE_CHANGED` 的文本里有完整的「复制」标签 → 开始监视该菜单，**菜单消失即读** | QQ（点菜单项时一个事件都不发） |
+| 复制菜单窗口 | `TYPE_WINDOW_STATE_CHANGED` 的文本里有完整的「复制」标签 → 每 250 ms 扫描**所有窗口**（`getWindows()`）看菜单还在不在，**菜单消失即读**；必须先真正看到过菜单、且过了 1.5 s 宽限期，才允许把「看不到」当作「已关闭」 | QQ（点菜单项时一个事件都不发） |
 | 选中后任意操作 | `TYPE_VIEW_TEXT_SELECTION_CHANGED` 且 `fromIndex >= 0 && toIndex > fromIndex` → 武装 6 秒 | 自绘菜单、无文案按钮 |
 
 Toast 判定不靠白名单堆词，而是**通用规则**：
@@ -380,4 +381,17 @@ QQ「你已成功复制到粘贴板」、抖音「已复制到剪切板」、小
 - 若某 App 复制时既不发事件、也不弹 Toast、菜单也不是窗口，则只能靠补采；
 - Google Play 对无障碍 API 的用途审核较严，本项目按**自用 / GitHub 分发**定位；
 - 调试开关：`a11y_raw_log=true` 会把所有无障碍事件原样写入 `files/debug.log`（`run-as` 可读），用于排查漏抓。
+
+### 11.7 单元测试
+
+判断逻辑全部收在纯 Kotlin 的 `sync/CopySignal.kt` 里（不依赖 Android API），可以在 JVM 上直接测：
+
+```bash
+cd android && ./gradlew :app:testDebugUnitTest
+```
+
+- `CopySignalTest` — 用真机上扫出来的 Toast 文案做正例（微信 / QQ / 小米便签 / 抖音 / 淘宝…），以及「复制失败 / 读取剪贴板 / 权限提示」等反例；
+- 菜单监视状态机的回归测试（首轮轮询看不到菜单不能算「已关闭」，必须先见到过）；
+- `SilentReadDedupTest` — 静默读取哈希去重，手动入口不受限；
+- `ClipboardEchoGuardTest` — 3 秒防回环窗口。
 

@@ -7,7 +7,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.core.content.ContextCompat
-import java.security.MessageDigest
+import com.hx.phonesync.sync.Hashing
+import com.hx.phonesync.sync.SilentReadDedup
 
 /**
  * Transparent zero-UI trampoline activity used by home-screen widgets, the Quick Settings tile and
@@ -19,11 +20,6 @@ class WidgetPushActivity : Activity() {
         const val EXTRA_SILENT = "silent"
         private const val PREFS = "phonesync"
         private const val KEY_LAST_READ_HASH = "last_focus_read_hash"
-
-        private fun sha256(text: String): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-            return digest.joinToString("") { "%02x".format(it) }
-        }
     }
 
     private var handled = false
@@ -45,16 +41,15 @@ class WidgetPushActivity : Activity() {
 
         if (text.isNotEmpty()) {
             val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val hash = sha256(text)
-            val unchanged = hash == prefs.getString(KEY_LAST_READ_HASH, "")
-            // Silent reads happen on every unlock / app switch, so skip anything we already pushed.
+            val dedup = SilentReadDedup(prefs.getString(KEY_LAST_READ_HASH, ""))
+            // Silent reads happen on every unlock, so skip anything we already pushed.
             // Manual pushes (tile, widget, share) always go through.
-            if (silent && unchanged) {
+            if (!dedup.shouldPush(text, silent)) {
                 DebugLog.log(this, "FocusRead", "silent skip (unchanged) len=${text.length}")
                 finishNow()
                 return
             }
-            prefs.edit().putString(KEY_LAST_READ_HASH, hash).apply()
+            prefs.edit().putString(KEY_LAST_READ_HASH, Hashing.sha256Hex(text)).apply()
 
             DebugLog.log(this, "FocusRead", "silent=$silent len=${text.length}")
             val svc = Intent(this, PhoneSyncService::class.java).apply {

@@ -17,14 +17,15 @@ import com.hx.phonesync.WidgetPushActivity
 /**
  * Zero-Root, zero-Shizuku, zero-IClipboard-hook clipboard detector.
  *
- * Two layers of trigger, both app-agnostic (no per-app adapters):
+ * App-agnostic triggers (no per-app adapters); the heuristics live in [CopySignal] and are unit tested:
  *
- *  L1 — semantic hints: a click whose label says 复制/Copy, a Toast that says 已复制, or a banner text.
- *  L2 — structural hints: any UI click / popup-window change that happens within a few seconds after
- *       the user long-pressed to select text (TYPE_VIEW_TEXT_SELECTION_CHANGED). This catches apps
- *       that draw a fully custom copy menu with no accessible text at all (QQ-style), because the
- *       menu click still exists as an event even when its label is empty.
- *  L3 — catch-up (补采): on unlock, read once more. Anything missed live still lands a few seconds later.
+ *  1. click      — a click whose label says 复制 / Copy.
+ *  2. toast      — a Toast or announcement that reports a finished copy (also covers in-app banners).
+ *  3. menu-closed— a popup window advertising a 复制 item is watched until it disappears. Apps like QQ
+ *                   emit no click event when their menu item is tapped, so the menu going away is the
+ *                   only available signal.
+ *  4. armed      — after a text selection, any click / window change within a few seconds counts.
+ *  5. catch-up   — on unlock the clipboard is read once more, so a missed trigger becomes a delay.
  *
  * Every trigger ends the same way: briefly launch our invisible WidgetPushActivity, which is a
  * legitimate foreground window and therefore allowed to call ClipboardManager.getPrimaryClip().
@@ -32,34 +33,11 @@ import com.hx.phonesync.WidgetPushActivity
 class ClipboardAccessibilityService : AccessibilityService() {
 
     companion object {
-        @Volatile
-        var isRunning: Boolean = false
-
-        private val COPY_CLICK_KEYWORDS = listOf(
-            "复制", "拷贝", "剪切", "copy", "cut"
-        )
-        private val COPY_TOAST_KEYWORDS = listOf(
-            "已复制", "复制成功", "已拷贝", "复制完成", "拷贝成功",
-            // 各家常换说法： 剪贴板 / 剪切板 / 粘贴板 （QQ「你已成功复制到粘贴板」、
-            // 抖音「已复制到剪切板」、MIUI「已添加到剪贴板」、WPS「拷贝到剪贴板」）
-            "剪贴板", "剪切板", "粘贴板",
-            "copied", "copied to clipboard"
-        )
-        /**
-         * Words that mean the toast is NOT a successful copy (failed, permission prompt, …).
-         * A toast that mentions 复制 but also one of these is ignored.
-         */
-        private val COPY_NEGATIVE = listOf(
-            "失败", "无法", "不能", "不可", "不支持", "禁止", "是否", "确认",
-            "权限", "允许", "请", "想要", "已经复制过"
-        )
-
-        /** Exact labels of a copy menu item, used both on window-changed events and in the node tree. */
-        private val COPY_MENU_LABELS = setOf("复制", "拷贝", "copy", "copy text", "复制文本")
-
         /** How long we keep watching a copy menu for it to close. */
         private const val MENU_WATCH_MAX_MS = 12_000L
         private const val MENU_POLL_MS = 250L
+        /** Time the popup gets to show up in the window list before a miss may count as "closed". */
+        private const val MENU_GRACE_MS = 1_500L
 
         /** How long after a text selection we still treat a click as "the user probably just copied". */
         private const val SELECTION_ARM_MS = 6_000L
@@ -90,7 +68,6 @@ class ClipboardAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastTriggerMs = 0L
     private var lastCatchupMs = 0L
-    private var lastReadMs = 0L
     /** Deadline until which a click/popup is assumed to be the copy action that follows a selection. */
     private var selectionArmedUntil = 0L
     private var lastPkg = ""
@@ -99,25 +76,48 @@ class ClipboardAccessibilityService : AccessibilityService() {
 
     private var menuWatchDeadline = 0L
     private var menuWatchPkg = ""
+    /** Set once the copy menu has actually been observed in a window, so a miss is not a close. */
+    private var menuWatchSeen = false
+    private var menuWatchStartMs = 0L
 
     /**
      * Watches a copy menu until it closes, then reads the clipboard. Some apps (QQ) expose the menu
      * window and its labels but emit nothing at all when the item is tapped, so the disappearance of
      * the menu is the only available "copy happened" signal. Polling the node tree does not steal
      * focus, unlike the read itself.
+     *
+     * The menu must be seen at least once before a miss counts as "closed", and the watch waits a
+     * short grace period first. Otherwise the first poll (taken before the popup window is
+     * discoverable) misreads as "already gone", launches our activity, and the resulting focus steal
+     * is what makes the menu vanish — the very thing we would then blame on the user's tap.
      */
     private val menuWatchRunnable = object : Runnable {
         override fun run() {
-            if (System.currentTimeMillis() > menuWatchDeadline) {
-                DebugLog.log(this@ClipboardAccessibilityService, "A11y", "menu watch timeout")
-                return
+            val now = System.currentTimeMillis()
+            val elapsed = now - menuWatchStartMs
+            val visible = isCopyMenuVisible()
+            if (visible) menuWatchSeen = true
+
+            when (CopySignal.judgeMenuWatch(
+                menuVisible = visible,
+                menuSeenBefore = menuWatchSeen,
+                elapsedMs = elapsed,
+                graceMs = MENU_GRACE_MS,
+                maxMs = MENU_WATCH_MAX_MS
+            )) {
+                CopySignal.MenuWatchVerdict.KEEP_POLLING -> handler.postDelayed(this, MENU_POLL_MS)
+                CopySignal.MenuWatchVerdict.TIMEOUT ->
+                    DebugLog.log(this@ClipboardAccessibilityService, "A11y", "menu watch timeout")
+                CopySignal.MenuWatchVerdict.NEVER_SEEN -> {
+                    // Never saw the menu; don't guess — a read here would steal focus for nothing.
+                    DebugLog.log(this@ClipboardAccessibilityService, "A11y", "menu never visible, skip")
+                    stopMenuWatch()
+                }
+                CopySignal.MenuWatchVerdict.CLOSED -> {
+                    DebugLog.log(this@ClipboardAccessibilityService, "A11y", "menu closed after ${elapsed}ms")
+                    trigger(CopySignal.REASON_MENU_CLOSED, menuWatchPkg, 120L)
+                }
             }
-            if (!isCopyMenuVisible()) {
-                DebugLog.log(this@ClipboardAccessibilityService, "A11y", "menu closed")
-                trigger("menu-closed", menuWatchPkg, 120L)
-                return
-            }
-            handler.postDelayed(this, MENU_POLL_MS)
         }
     }
 
@@ -131,7 +131,6 @@ class ClipboardAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        isRunning = true
         runCatching {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_USER_PRESENT)
@@ -179,9 +178,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
         // L2: a text selection means the user is about to copy. Arm the window, don't read yet —
         // the clipboard still holds the OLD value at this moment.
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
-            val from = event.fromIndex
-            val to = event.toIndex
-            if (from >= 0 && to > from) {
+            if (CopySignal.isMeaningfulSelection(event.fromIndex, event.toIndex)) {
                 selectionArmedUntil = now + SELECTION_ARM_MS
             }
             return
@@ -192,27 +189,27 @@ class ClipboardAccessibilityService : AccessibilityService() {
         val reason: String = when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 when {
-                    COPY_CLICK_KEYWORDS.any { joined.contains(it) } -> "click"
-                    now < selectionArmedUntil -> "armed-click"
+                    CopySignal.hasCopyClickLabel(joined) -> CopySignal.REASON_CLICK
+                    now < selectionArmedUntil -> CopySignal.REASON_ARMED_CLICK
                     else -> null
                 }
             }
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED,
             AccessibilityEvent.TYPE_ANNOUNCEMENT -> {
-                if (looksLikeCopyToast(joined)) "toast" else null
+                if (CopySignal.looksLikeCopyToast(joined)) CopySignal.REASON_TOAST else null
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 when {
                     // Unambiguous completion phrases only, so merely opening a menu never triggers.
-                    COPY_TOAST_KEYWORDS.any { joined.contains(it) } -> "banner"
+                    CopySignal.TOAST_KEYWORDS.any { joined.contains(it) } -> CopySignal.REASON_BANNER
                     // A window whose text advertises 复制 is the copy menu itself (QQ-style). We cannot
                     // read yet — the clipboard still holds the old value — and QQ emits no event when
                     // its menu item is tapped. So watch the menu instead: read the moment it closes.
-                    hasCopyMenuLabel(joined) -> {
+                    CopySignal.hasCopyMenuLabel(joined) -> {
                         startMenuWatch(pkg)
                         null
                     }
-                    now < selectionArmedUntil -> "armed-window"
+                    now < selectionArmedUntil -> CopySignal.REASON_ARMED_WINDOW
                     else -> null
                 }
             }
@@ -222,39 +219,18 @@ class ClipboardAccessibilityService : AccessibilityService() {
         trigger(reason, pkg, 180L)
     }
 
-    /**
-     * True when a Toast / announcement reports a finished copy. Rather than enumerating every
-     * vendor's wording (已复制 / 复制成功 / 已添加到剪贴板 / 你已成功复制到粘贴板 / copied…),
-     * accept any short message that mentions 复制 / 拷贝 / copied or a clipboard word, and reject
-     * the ones that are failures or permission prompts.
-     */
-    private fun looksLikeCopyToast(text: String): Boolean {
-        if (text.isEmpty()) return false
-        if (COPY_NEGATIVE.any { text.contains(it) }) return false
-        if (COPY_TOAST_KEYWORDS.any { text.contains(it) }) return true
-        return text.contains("复制") || text.contains("拷贝") || text.contains("copied")
-    }
-
-    /**
-     * True when a window-changed event advertises a copy menu item. Event text joins the window's
-     * labels, so we split it and require a whole label to match — a page merely containing the word
-     * 复制 inside a sentence must not arm the watcher.
-     */
-    private fun hasCopyMenuLabel(joined: String): Boolean {
-        return joined.split('|', ' ', ',', '，', '\n', '\t')
-            .any { it.trim() in COPY_MENU_LABELS }
-    }
-
     /** Fires the silent read after [delayMs], throttled so one copy never reads twice. */
     private fun trigger(reason: String, pkg: String, delayMs: Long) {
         val now = System.currentTimeMillis()
+        // While a copy menu is being watched, only its disappearance may fire — an "armed" click
+        // here is usually just the tap that opened the menu, and reading then would dismiss it.
+        if (!CopySignal.triggerAllowed(reason, watchingMenu = now < menuWatchDeadline)) return
         if (now - lastTriggerMs < TRIGGER_THROTTLE_MS) return
         lastTriggerMs = now
         selectionArmedUntil = 0L
         stopMenuWatch()
 
         DebugLog.log(this, "A11y", "trigger=$reason pkg=$pkg")
-        lastReadMs = now
         handler.removeCallbacks(readRunnable)
         handler.postDelayed(readRunnable, delayMs)
     }
@@ -264,6 +240,8 @@ class ClipboardAccessibilityService : AccessibilityService() {
         if (now < menuWatchDeadline) return // already watching this menu
         menuWatchDeadline = now + MENU_WATCH_MAX_MS
         menuWatchPkg = pkg
+        menuWatchSeen = false
+        menuWatchStartMs = now
         DebugLog.log(this, "A11y", "menu watch start pkg=$pkg")
         handler.removeCallbacks(menuWatchRunnable)
         handler.postDelayed(menuWatchRunnable, MENU_POLL_MS)
@@ -271,25 +249,47 @@ class ClipboardAccessibilityService : AccessibilityService() {
 
     private fun stopMenuWatch() {
         menuWatchDeadline = 0L
+        menuWatchSeen = false
         handler.removeCallbacks(menuWatchRunnable)
     }
 
-    private fun isCopyMenuVisible(): Boolean = runCatching {
-        val root = rootInActiveWindow ?: return false
-        try {
-            subtreeHasCopyLabel(root, 0)
-        } finally {
-            @Suppress("DEPRECATION")
-            root.recycle()
+    /**
+     * Looks for the copy menu across EVERY window, not just [rootInActiveWindow]. A popup menu
+     * lives in its own window, and the active one is often still the page underneath — checking
+     * only the active window made the very first poll report "menu gone" and fire the read, whose
+     * focus steal is what actually dismissed the menu.
+     */
+    private fun isCopyMenuVisible(): Boolean {
+        val all = runCatching { windows }.getOrNull().orEmpty()
+        for (w in all) {
+            val hit = runCatching {
+                val root = w.root ?: return@runCatching false
+                try {
+                    subtreeHasCopyLabel(root, 0)
+                } finally {
+                    @Suppress("DEPRECATION")
+                    root.recycle()
+                }
+            }.getOrDefault(false)
+            if (hit) return true
         }
-    }.getOrDefault(false)
+        if (all.isNotEmpty()) return false
+        // getWindows() unavailable — fall back to the active window.
+        return runCatching {
+            val root = rootInActiveWindow ?: return false
+            try {
+                subtreeHasCopyLabel(root, 0)
+            } finally {
+                @Suppress("DEPRECATION")
+                root.recycle()
+            }
+        }.getOrDefault(false)
+    }
 
     private fun subtreeHasCopyLabel(node: android.view.accessibility.AccessibilityNodeInfo, depth: Int): Boolean {
         if (depth > 6) return false
-        val label = node.text?.toString()?.trim()?.lowercase().orEmpty()
-        if (label.isNotEmpty() && label in COPY_MENU_LABELS) return true
-        val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-        if (desc.isNotEmpty() && desc in COPY_MENU_LABELS) return true
+        if (CopySignal.isCopyMenuNodeLabel(node.text?.toString())) return true
+        if (CopySignal.isCopyMenuNodeLabel(node.contentDescription?.toString())) return true
         val count = node.childCount.coerceAtMost(16)
         for (i in 0 until count) {
             val child = node.getChild(i) ?: continue
@@ -351,7 +351,6 @@ class ClipboardAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - lastCatchupMs < CATCHUP_THROTTLE_MS) return
         lastCatchupMs = now
-        lastReadMs = now
         DebugLog.log(this, "A11y", "catchup=$reason")
         handler.removeCallbacks(readRunnable)
         handler.postDelayed(readRunnable, 120L)
@@ -379,7 +378,6 @@ class ClipboardAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        isRunning = false
         runCatching { unregisterReceiver(unlockReceiver) }
         handler.removeCallbacksAndMessages(null)
         DebugLog.log(this, "A11y", "destroyed")

@@ -36,6 +36,8 @@ import com.hx.phonesync.discovery.LanDiscoveryClient
 import com.hx.phonesync.security.DeviceIdentityManager
 import com.hx.phonesync.security.LocalIdentity
 import com.hx.phonesync.sync.ClipboardEchoGuard
+import com.hx.phonesync.sync.Hashing
+import com.hx.phonesync.sync.SilentReadDedup
 import com.hx.phonesync.sync.PcDrive
 import com.hx.phonesync.sync.PcFsEntry
 import com.hx.phonesync.sync.PcRemoteClient
@@ -304,13 +306,9 @@ class MainActivity : AppCompatActivity() {
             cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
         }.getOrDefault("")
         if (text.isEmpty()) return
-        val hash = runCatching {
-            java.security.MessageDigest.getInstance("SHA-256")
-                .digest(text.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
-        }.getOrNull() ?: return
-        if (hash == prefs.getString("last_focus_read_hash", "")) return
-        prefs.edit().putString("last_focus_read_hash", hash).apply()
+        val dedup = SilentReadDedup(prefs.getString("last_focus_read_hash", ""))
+        if (!dedup.shouldPush(text, silent = true)) return
+        prefs.edit().putString("last_focus_read_hash", Hashing.sha256Hex(text)).apply()
         sendTextToService(text)
     }
 
