@@ -147,6 +147,7 @@ func cmdServe(cfg *config.Config) error {
 	var paused atomic.Bool
 	guard := clipboard.NewEchoGuard(config.EchoWindowMillis * time.Millisecond)
 	srv := syncsrv.NewServer(id, st, guard, hostName)
+	srv.SetDataDir(filepath.Dir(cfg.DBPath))
 	srv.SetOnClipboard(func(msg protocol.SyncMessage) {
 		if paused.Load() {
 			return

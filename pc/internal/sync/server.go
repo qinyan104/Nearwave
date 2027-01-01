@@ -25,6 +25,7 @@ type Server struct {
 	store      *store.Store
 	guard      *clipboard.EchoGuard
 	deviceName string
+	dataDir    string
 
 	mu           sync.Mutex
 	pairCode     string

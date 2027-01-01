@@ -52,6 +52,7 @@ func (s *Server) registerRemoteAPIs(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/fs/mkdir", s.handleFsMkdir)
 	mux.HandleFunc("/api/v1/fs/entry", s.handleFsEntry)
 	mux.HandleFunc("/api/v1/drop", s.handleQuickDrop)
+	mux.HandleFunc("/api/v1/wallpaper", s.handleRemoteWallpaper)
 }
 
 func writeAPIJSON(w http.ResponseWriter, code int, v any) {

@@ -97,6 +97,22 @@ func NewLocalHandler(
 		})
 	})
 
+	mux.HandleFunc("/api/wallpaper/peer", func(w http.ResponseWriter, r *http.Request) {
+		path := srv.PeerWallpaperPath()
+		data, err := os.ReadFile(path)
+		if err != nil || len(data) == 0 {
+			http.Error(w, "no peer wallpaper", http.StatusNotFound)
+			return
+		}
+		ct := "image/jpeg"
+		if len(data) >= 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n" {
+			ct = "image/png"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(data)
+	})
+
 	mux.HandleFunc("/api/clipboard", func(w http.ResponseWriter, r *http.Request) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
 		src := r.URL.Query().Get("source")
