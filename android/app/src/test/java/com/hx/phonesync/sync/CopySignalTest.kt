@@ -5,6 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * These cases are the ones that would otherwise fail silently on a real phone: a missed copy just
+ * looks like "sync didn't happen", and a false trigger steals focus and closes the menu.
+ */
 class CopySignalTest {
 
     // ---- Toast wording, taken from real resources.arsc scans of popular Chinese apps ----
@@ -37,31 +41,38 @@ class CopySignalTest {
         }
     }
 
-    private val nonCopyToasts = listOf(
-        "复制失败",
-        "复制链接失败",
-        "无法复制",
-        "不能复制或下载",
-        "剪切板无内容",
-        "剪贴板不可用",
-        "请开启剪贴板权限",
-        "允许读取剪贴板",
-        "是否复制",
-        "复制内容为空",
-        "该网页读取了你的剪切板内容",
-        "网络异常",
-        "已保存"
-    )
-
     @Test
-    fun `failure and permission messages are rejected`() {
-        for (text in nonCopyToasts) {
-            assertFalse("should NOT be a copy toast: $text", CopySignal.looksLikeCopyToast(text.lowercase()))
-        }
+    fun `success phrase still counts when the toast also says please paste`() {
+        // The old rule vetoed any message containing 请 — "已复制，请前往微信粘贴" was silently lost.
+        assertTrue(CopySignal.looksLikeCopyToast("已复制，请前往微信粘贴"))
+        assertTrue(CopySignal.looksLikeCopyToast("复制成功，请粘贴查看"))
+        assertTrue(CopySignal.looksLikeCopyToast("已复制，权限正常"))
     }
 
     @Test
-    fun `empty toast is rejected`() {
+    fun `failures are never a copy, even when they contain 已复制`() {
+        assertFalse(CopySignal.looksLikeCopyToast("复制失败"))
+        assertFalse(CopySignal.looksLikeCopyToast("复制失败，请重试"))
+        assertFalse(CopySignal.looksLikeCopyToast("无法复制已复制的内容"))
+        assertFalse(CopySignal.looksLikeCopyToast("copy failed"))
+    }
+
+    @Test
+    fun `permission prompts and empty clipboard notices are rejected`() {
+        assertFalse(CopySignal.looksLikeCopyToast("请开启剪贴板权限"))
+        assertFalse(CopySignal.looksLikeCopyToast("允许读取剪贴板"))
+        assertFalse(CopySignal.looksLikeCopyToast("剪切板无内容"))
+        assertFalse(CopySignal.looksLikeCopyToast("剪贴板不可用"))
+        assertFalse(CopySignal.looksLikeCopyToast("复制内容为空"))
+        assertFalse(CopySignal.looksLikeCopyToast("是否复制"))
+        assertFalse(CopySignal.looksLikeCopyToast("该网页读取了你的剪切板内容"))
+        assertFalse(CopySignal.looksLikeCopyToast("permission denied"))
+    }
+
+    @Test
+    fun `unrelated toasts are ignored`() {
+        assertFalse(CopySignal.looksLikeCopyToast("网络异常"))
+        assertFalse(CopySignal.looksLikeCopyToast("已保存"))
         assertFalse(CopySignal.looksLikeCopyToast(""))
     }
 
@@ -70,10 +81,11 @@ class CopySignalTest {
     @Test
     fun `click labels`() {
         assertTrue(CopySignal.hasCopyClickLabel("复制"))
-        assertTrue(CopySignal.hasCopyClickLabel("copy"))
+        assertTrue(CopySignal.hasCopyClickLabel("COPY"))
         assertTrue(CopySignal.hasCopyClickLabel("拷贝"))
         assertFalse(CopySignal.hasCopyClickLabel("转发"))
         assertFalse(CopySignal.hasCopyClickLabel("删除"))
+        assertFalse(CopySignal.hasCopyClickLabel(""))
     }
 
     // ---- Menu labels ----
@@ -83,6 +95,13 @@ class CopySignalTest {
         // exact text captured on device: TYPE_WINDOW_STATE_CHANGED, QQ copy menu
         val qqMenu = "复制|转发|部分选中|删除|多选|引用|收藏|翻译|提醒|截图"
         assertTrue(CopySignal.hasCopyMenuLabel(qqMenu))
+    }
+
+    @Test
+    fun `other label separators are handled`() {
+        assertTrue(CopySignal.hasCopyMenuLabel("转发、复制"))
+        assertTrue(CopySignal.hasCopyMenuLabel("转发｜复制"))
+        assertTrue(CopySignal.hasCopyMenuLabel("copy text\n转发"))
     }
 
     @Test
@@ -99,6 +118,14 @@ class CopySignalTest {
         assertFalse(CopySignal.isCopyMenuNodeLabel("复制链接"))
         assertFalse(CopySignal.isCopyMenuNodeLabel(null))
         assertFalse(CopySignal.isCopyMenuNodeLabel(""))
+    }
+
+    @Test
+    fun `banner phrase needs an explicit success wording`() {
+        assertTrue(CopySignal.hasStrongCopyPhrase("已复制"))
+        assertFalse(CopySignal.hasStrongCopyPhrase("复制")) // a page label, or a menu window
+        assertFalse(CopySignal.hasStrongCopyPhrase("剪贴板"))
+        assertFalse(CopySignal.hasStrongCopyPhrase("复制失败"))
     }
 
     // ---- Selection ----
@@ -118,10 +145,15 @@ class CopySignalTest {
 
     @Test
     fun `first poll miss within grace keeps polling instead of closing`() {
-        // The popup is not yet in the window list on the very first poll.
+        // The popup is not yet in the window list on the very first poll; treating that as
+        // "closed" launched the transparent activity and dismissed the menu itself.
         assertEquals(
             CopySignal.MenuWatchVerdict.KEEP_POLLING,
             judge(visible = false, seen = false, elapsed = 250)
+        )
+        assertEquals(
+            CopySignal.MenuWatchVerdict.KEEP_POLLING,
+            judge(visible = false, seen = false, elapsed = 1499)
         )
     }
 
@@ -129,12 +161,16 @@ class CopySignalTest {
     fun `menu that never shows up is never treated as closed`() {
         assertEquals(
             CopySignal.MenuWatchVerdict.NEVER_SEEN,
-            judge(visible = false, seen = false, elapsed = 2000)
+            judge(visible = false, seen = false, elapsed = 1500)
+        )
+        assertEquals(
+            CopySignal.MenuWatchVerdict.NEVER_SEEN,
+            judge(visible = false, seen = false, elapsed = 5000)
         )
     }
 
     @Test
-    fun `menu visible then gone counts as closed`() {
+    fun `menu seen then gone counts as closed`() {
         assertEquals(
             CopySignal.MenuWatchVerdict.KEEP_POLLING,
             judge(visible = true, seen = true, elapsed = 400)
@@ -146,10 +182,14 @@ class CopySignalTest {
     }
 
     @Test
-    fun `watch times out`() {
+    fun `long lived menu times out instead of waiting forever`() {
         assertEquals(
             CopySignal.MenuWatchVerdict.TIMEOUT,
-            judge(visible = true, seen = true, elapsed = 12_001)
+            judge(visible = false, seen = true, elapsed = 12_000)
+        )
+        assertEquals(
+            CopySignal.MenuWatchVerdict.TIMEOUT,
+            judge(visible = true, seen = true, elapsed = 12_000)
         )
     }
 

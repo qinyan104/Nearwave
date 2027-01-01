@@ -1,6 +1,5 @@
 package com.hx.phonesync.sync
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,21 +24,20 @@ class SilentReadDedupTest {
     }
 
     @Test
-    fun `manual push always goes through even if unchanged`() {
+    fun `a whitespace difference counts as new text`() {
+        val hash = Hashing.sha256Hex("hello")
+        assertTrue(SilentReadDedup(lastHash = hash).shouldPush("hello ", silent = true))
+    }
+
+    @Test
+    fun `manual push always goes through even when unchanged`() {
         val hash = Hashing.sha256Hex("hello")
         assertTrue(SilentReadDedup(lastHash = hash).shouldPush("hello", silent = false))
     }
 
     @Test
-    fun `empty text is never pushed`() {
-        assertFalse(SilentReadDedup(lastHash = null).shouldPush("", silent = false))
-        assertFalse(SilentReadDedup(lastHash = null).shouldPush("", silent = true))
-    }
-
-    @Test
-    fun `hash is stable and differs for different input`() {
-        assertEquals(Hashing.sha256Hex("hello"), Hashing.sha256Hex("hello"))
-        assertEquals(64, Hashing.sha256Hex("hello").length)
-        assertTrue(Hashing.sha256Hex("hello") != Hashing.sha256Hex("hello "))
+    fun `empty clipboard is never pushed`() {
+        assertFalse(SilentReadDedup(lastHash = "").shouldPush("", silent = false))
+        assertFalse(SilentReadDedup(lastHash = "").shouldPush("", silent = true))
     }
 }

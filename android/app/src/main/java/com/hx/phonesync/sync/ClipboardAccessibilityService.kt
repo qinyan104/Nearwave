@@ -201,7 +201,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 when {
                     // Unambiguous completion phrases only, so merely opening a menu never triggers.
-                    CopySignal.TOAST_KEYWORDS.any { joined.contains(it) } -> CopySignal.REASON_BANNER
+                    CopySignal.hasStrongCopyPhrase(joined) -> CopySignal.REASON_BANNER
                     // A window whose text advertises 复制 is the copy menu itself (QQ-style). We cannot
                     // read yet — the clipboard still holds the old value — and QQ emits no event when
                     // its menu item is tapped. So watch the menu instead: read the moment it closes.

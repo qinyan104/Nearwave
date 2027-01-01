@@ -11,33 +11,34 @@ object CopySignal {
     /** Labels on a clickable item that mean "copy". */
     val CLICK_KEYWORDS = listOf("复制", "拷贝", "剪切", "copy", "cut")
 
-    /**
-     * Words that show up in a *finished* copy Toast. Vendors keep renaming these
-     * (已复制 / 复制成功 / 已添加到剪贴板 / 你已成功复制到粘贴板 / copied), so the list is only a
-     * fast path — [looksLikeCopyToast] also accepts any message mentioning 复制 / 拷贝 / copied.
-     */
-    val TOAST_KEYWORDS = listOf(
-        "已复制", "复制成功", "已拷贝", "复制完成", "拷贝成功",
-        "剪贴板", "剪切板", "粘贴板",
-        "copied"
+    /** Unambiguous "the copy finished" phrases — they win over any soft veto word below. */
+    val STRONG_SUCCESS = listOf("已复制", "复制成功", "已拷贝", "复制完成", "拷贝成功")
+
+    /** Clipboard nouns: a Toast mentioning one of these is about the clipboard (see [looksLikeCopyToast]). */
+    val CLIPBOARD_WORDS = listOf("剪贴板", "剪切板", "粘贴板", "clipboard")
+
+    /** Hard failures: never a copy, whatever else the message says. */
+    val FAILURE_WORDS = listOf(
+        "失败", "无法", "不能", "不可", "不支持", "禁止",
+        "fail", "unable", "cannot", "can't", "denied", "not copied"
     )
 
     /**
-     * Words that mean the message is NOT a successful copy (failed, permission prompt, empty…).
-     * A Toast that mentions 复制 but also one of these is ignored.
+     * Soft veto words: prompts, questions, empty-clipboard notices. They reject a weak match
+     * (a bare mention of 复制 / 剪贴板) but must NOT veto an explicit "已复制" — many apps append
+     * "…请前往粘贴", which is still a successful copy.
      */
-    val NEGATIVE_KEYWORDS = listOf(
-        "失败", "无法", "不能", "不可", "不支持", "禁止", "是否", "确认",
-        "权限", "允许", "请", "想要", "已经复制过", "无内容", "为空",
+    val SOFT_VETO = listOf(
+        "是否", "确认", "权限", "允许", "请", "想要", "已经复制过", "无内容", "为空",
         // "该网页读取了你的剪切板内容" — a browser warning, not a copy confirmation
-        "读取"
+        "读取", "permission"
     )
 
     /** Whole labels of a copy menu item, used both on window-changed events and in the node tree. */
     val MENU_LABELS = setOf("复制", "拷贝", "copy", "copy text", "复制文本")
 
     /** Separators Android joins event labels with. */
-    private val LABEL_SEPARATORS = charArrayOf('|', ' ', ',', '，', '\n', '\t')
+    private val LABEL_SEPARATORS = charArrayOf('|', '｜', ' ', ',', '，', '、', ';', '；', '\n', '\t')
 
     /** Trigger reasons, used for logging and for the "armed triggers must not pre-empt a menu watch" rule. */
     const val REASON_CLICK = "click"
@@ -60,15 +61,29 @@ object CopySignal {
     /**
      * True when a Toast / announcement reports a finished copy.
      *
-     * Accepts any message that mentions 复制 / 拷贝 / copied or a clipboard word (剪贴板 / 剪切板 /
-     * 粘贴板), and rejects the ones that are failures, empty-clipboard notices or permission prompts.
+     * Order matters: hard failures veto everything, then an explicit success phrase wins, then soft
+     * veto words may still reject a weak mention, and only then do we accept any message about
+     * 复制 / 拷贝 / copied / the clipboard.
      */
     fun looksLikeCopyToast(text: String): Boolean {
         if (text.isEmpty()) return false
         val lower = text.lowercase()
-        if (NEGATIVE_KEYWORDS.any { lower.contains(it) }) return false
-        if (TOAST_KEYWORDS.any { lower.contains(it) }) return true
+        if (FAILURE_WORDS.any { lower.contains(it) }) return false
+        if (STRONG_SUCCESS.any { lower.contains(it) }) return true
+        if (SOFT_VETO.any { lower.contains(it) }) return false
+        if (CLIPBOARD_WORDS.any { lower.contains(it) }) return true
         return lower.contains("复制") || lower.contains("拷贝") || lower.contains("copied")
+    }
+
+    /**
+     * True when a window-changed event carries an explicit "copy finished" phrase (in-app banners
+     * that are not Toasts). Deliberately narrow: window text is arbitrary page content, so a bare
+     * mention of 复制 / 剪贴板 must not count here.
+     */
+    fun hasStrongCopyPhrase(text: String): Boolean {
+        val lower = text.lowercase()
+        if (FAILURE_WORDS.any { lower.contains(it) }) return false
+        return STRONG_SUCCESS.any { lower.contains(it) }
     }
 
     /**
@@ -100,7 +115,7 @@ object CopySignal {
         graceMs: Long,
         maxMs: Long
     ): MenuWatchVerdict = when {
-        elapsedMs > maxMs -> MenuWatchVerdict.TIMEOUT
+        elapsedMs >= maxMs -> MenuWatchVerdict.TIMEOUT
         menuVisible -> MenuWatchVerdict.KEEP_POLLING
         !menuSeenBefore && elapsedMs < graceMs -> MenuWatchVerdict.KEEP_POLLING
         !menuSeenBefore -> MenuWatchVerdict.NEVER_SEEN
