@@ -454,73 +454,59 @@ public sealed partial class MainWindow : Window
             {
                 var card = new Border
                 {
-                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x0D, 0xFF, 0xFF, 0xFF)),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(10),
-                    Height = 72
+                    Padding = new Thickness(10, 9, 10, 9)
                 };
 
+                var row = new Grid { ColumnSpacing = 12 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var thumb = new Border
+                {
+                    Width = 30,
+                    Height = 52,
+                    CornerRadius = new CornerRadius(6),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(0.5),
+                    Opacity = d.Connected ? 1.0 : 0.55,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
                 if (_peerWallpaperBytes is { Length: > 0 })
                 {
-                    // ImageBrush auto-clips to CornerRadius and never inflates card height.
-                    card.Background = new ImageBrush
+                    thumb.Background = new ImageBrush
                     {
                         ImageSource = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(
                             new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}")),
                         Stretch = Stretch.UniformToFill,
-                        AlignmentY = AlignmentY.Bottom,
-                        Opacity = d.Connected ? 1.0 : 0.45
+                        AlignmentY = AlignmentY.Center
                     };
                 }
                 else
                 {
-                    card.Background = new LinearGradientBrush
+                    thumb.Background = new LinearGradientBrush
                     {
                         StartPoint = new Windows.Foundation.Point(0, 0),
                         EndPoint = new Windows.Foundation.Point(1, 1),
                         GradientStops =
                         {
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x22, 0x2A, 0x3A), Offset = 0 },
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x2E, 0x26, 0x40), Offset = 1 }
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xD9, 0xEE, 0xFF), Offset = 0 },
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xF3, 0xF6, 0xFB), Offset = 0.5 },
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xE7, 0xE2, 0xFB), Offset = 1 }
                         }
                     };
                 }
-
-                // Left-heavy scrim keeps foreground text crisp while letting the wallpaper shine through on the right.
-                var scrim = new Border
-                {
-                    CornerRadius = new CornerRadius(9),
-                    Background = new LinearGradientBrush
-                    {
-                        StartPoint = new Windows.Foundation.Point(0, 0),
-                        EndPoint = new Windows.Foundation.Point(1, 0),
-                        GradientStops =
-                        {
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xB8, 0x12, 0x13, 0x18), Offset = 0 },
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0x78, 0x12, 0x13, 0x18), Offset = 0.52 },
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0x38, 0x12, 0x13, 0x18), Offset = 1 }
-                        }
-                    }
-                };
-
-                var cardLayers = new Grid();
-                cardLayers.Children.Add(scrim);
-
-                var row = new Grid
-                {
-                    ColumnSpacing = 10,
-                    Padding = new Thickness(14, 12, 12, 12)
-                };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 infoStack.Children.Add(new TextBlock
                 {
                     Text = FriendlyDeviceName(d.DeviceName, d.DeviceID),
                     Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-                    FontSize = 14,
-                    Foreground = new SolidColorBrush(Colors.White),
+                    FontSize = 13.5,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
@@ -533,29 +519,24 @@ public sealed partial class MainWindow : Window
                     Text = subtitle,
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                     FontSize = 11.5,
-                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD8, 0xEC, 0xEE, 0xF5)),
+                    Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
                 var actionsPanel = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Spacing = 6,
+                    Spacing = 4,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                var btnBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x88, 0x1A, 0x1C, 0x22));
-                var btnBorder = new SolidColorBrush(Windows.UI.Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
                 if (d.Connected)
                 {
                     var disconnectBtn = new Button
                     {
                         Content = "断开",
                         Tag = d.DeviceID,
-                        Padding = new Thickness(9, 4, 9, 4),
-                        FontSize = 11.5,
-                        Background = btnBg,
-                        BorderBrush = btnBorder,
-                        Foreground = new SolidColorBrush(Colors.White)
+                        Padding = new Thickness(8, 3, 8, 3),
+                        FontSize = 11.5
                     };
                     disconnectBtn.Click += DisconnectDevice_Click;
                     actionsPanel.Children.Add(disconnectBtn);
@@ -565,21 +546,19 @@ public sealed partial class MainWindow : Window
                 {
                     Content = "吊销",
                     Tag = d.DeviceID,
-                    Padding = new Thickness(9, 4, 9, 4),
-                    FontSize = 11.5,
-                    Background = btnBg,
-                    BorderBrush = btnBorder,
-                    Foreground = new SolidColorBrush(Colors.White)
+                    Padding = new Thickness(8, 3, 8, 3),
+                    FontSize = 11.5
                 };
                 revokeBtn.Click += RevokeDevice_Click;
                 actionsPanel.Children.Add(revokeBtn);
 
-                Grid.SetColumn(infoStack, 0);
-                Grid.SetColumn(actionsPanel, 1);
+                Grid.SetColumn(thumb, 0);
+                Grid.SetColumn(infoStack, 1);
+                Grid.SetColumn(actionsPanel, 2);
+                row.Children.Add(thumb);
                 row.Children.Add(infoStack);
                 row.Children.Add(actionsPanel);
-                cardLayers.Children.Add(row);
-                card.Child = cardLayers;
+                card.Child = row;
 
                 if (!string.IsNullOrWhiteSpace(d.Fingerprint))
                 {
