@@ -454,33 +454,66 @@ public sealed partial class MainWindow : Window
             {
                 var card = new Border
                 {
-                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x0D, 0xFF, 0xFF, 0xFF)),
-                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(10, 9, 10, 9)
+                    CornerRadius = new CornerRadius(10),
+                    MinHeight = 68,
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Windows.Foundation.Point(0, 0),
+                        EndPoint = new Windows.Foundation.Point(1, 1),
+                        GradientStops =
+                        {
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x22, 0x2A, 0x3A), Offset = 0 },
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x2E, 0x26, 0x40), Offset = 1 }
+                        }
+                    }
                 };
 
-                var row = new Grid { ColumnSpacing = 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var cardLayers = new Grid();
+
+                if (_peerWallpaperBytes is { Length: > 0 })
+                {
+                    cardLayers.Children.Add(new Image
+                    {
+                        Stretch = Stretch.UniformToFill,
+                        Opacity = d.Connected ? 0.92 : 0.45,
+                        Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(
+                            new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}"))
+                    });
+                }
+
+                // Left-heavy scrim keeps foreground text crisp while letting the wallpaper shine through on the right.
+                cardLayers.Children.Add(new Border
+                {
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Windows.Foundation.Point(0, 0),
+                        EndPoint = new Windows.Foundation.Point(1, 0),
+                        GradientStops =
+                        {
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xBA, 0x14, 0x14, 0x18), Offset = 0 },
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0x88, 0x14, 0x14, 0x18), Offset = 0.55 },
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0x60, 0x14, 0x14, 0x18), Offset = 1 }
+                        }
+                    }
+                });
+
+                var row = new Grid
+                {
+                    ColumnSpacing = 10,
+                    Padding = new Thickness(14, 12, 12, 12)
+                };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var badgeHost = new Grid
-                {
-                    Width = 36,
-                    Height = 52,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                var deviceImg = CreateDeviceVisual(d.Platform, d.Connected);
-                badgeHost.Children.Add(deviceImg);
 
                 var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 infoStack.Children.Add(new TextBlock
                 {
                     Text = FriendlyDeviceName(d.DeviceName, d.DeviceID),
                     Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-                    FontSize = 13,
+                    FontSize = 14,
+                    Foreground = new SolidColorBrush(Colors.White),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
@@ -492,25 +525,30 @@ public sealed partial class MainWindow : Window
                 {
                     Text = subtitle,
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                    FontSize = 11,
-                    Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD8, 0xEC, 0xEE, 0xF5)),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
                 var actionsPanel = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Spacing = 4,
+                    Spacing = 6,
                     VerticalAlignment = VerticalAlignment.Center
                 };
+                var btnBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x88, 0x1A, 0x1C, 0x22));
+                var btnBorder = new SolidColorBrush(Windows.UI.Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
                 if (d.Connected)
                 {
                     var disconnectBtn = new Button
                     {
                         Content = "断开",
                         Tag = d.DeviceID,
-                        Padding = new Thickness(8, 3, 8, 3),
-                        FontSize = 11
+                        Padding = new Thickness(9, 4, 9, 4),
+                        FontSize = 11.5,
+                        Background = btnBg,
+                        BorderBrush = btnBorder,
+                        Foreground = new SolidColorBrush(Colors.White)
                     };
                     disconnectBtn.Click += DisconnectDevice_Click;
                     actionsPanel.Children.Add(disconnectBtn);
@@ -520,19 +558,21 @@ public sealed partial class MainWindow : Window
                 {
                     Content = "吊销",
                     Tag = d.DeviceID,
-                    Padding = new Thickness(8, 3, 8, 3),
-                    FontSize = 11
+                    Padding = new Thickness(9, 4, 9, 4),
+                    FontSize = 11.5,
+                    Background = btnBg,
+                    BorderBrush = btnBorder,
+                    Foreground = new SolidColorBrush(Colors.White)
                 };
                 revokeBtn.Click += RevokeDevice_Click;
                 actionsPanel.Children.Add(revokeBtn);
 
-                Grid.SetColumn(badgeHost, 0);
-                Grid.SetColumn(infoStack, 1);
-                Grid.SetColumn(actionsPanel, 2);
-                row.Children.Add(badgeHost);
+                Grid.SetColumn(infoStack, 0);
+                Grid.SetColumn(actionsPanel, 1);
                 row.Children.Add(infoStack);
                 row.Children.Add(actionsPanel);
-                card.Child = row;
+                cardLayers.Children.Add(row);
+                card.Child = cardLayers;
 
                 if (!string.IsNullOrWhiteSpace(d.Fingerprint))
                 {

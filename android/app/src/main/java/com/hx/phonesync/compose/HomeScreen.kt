@@ -145,119 +145,139 @@ fun HomeScreen(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Unified status & paired-device card
+                        // Unified status & paired-device card with PC wallpaper backdrop
+                        val wpImageBitmap = remember(pcWallpaper) { pcWallpaper?.asImageBitmap() }
+                        val scrimBase = colors.surfaceContainer
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (paired) {
-                                        FrontLaptopDeviceFrame(
-                                            wallpaper = pcWallpaper,
-                                            online = online,
-                                            statusColor = heroTint,
-                                            dotBorderColor = colors.surfaceContainer
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(heroTint.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = heroIcon,
-                                                contentDescription = null,
-                                                tint = heroTint,
-                                                modifier = Modifier.size(26.dp)
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (paired && wpImageBitmap != null) {
+                                    Image(
+                                        bitmap = wpImageBitmap,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        alpha = if (online) 0.85f else 0.35f,
+                                        modifier = Modifier.matchParentSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    colorStops = arrayOf(
+                                                        0f to scrimBase.copy(alpha = 0.88f),
+                                                        0.55f to scrimBase.copy(alpha = 0.62f),
+                                                        1f to scrimBase.copy(alpha = 0.42f)
+                                                    )
+                                                )
+                                            )
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (!paired) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
+                                                    .background(heroTint.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = heroIcon,
+                                                    contentDescription = null,
+                                                    tint = heroTint,
+                                                    modifier = Modifier.size(26.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(14.dp))
+                                        }
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = heroTitle,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = heroSubtitle,
+                                                fontSize = 13.sp,
+                                                color = colors.onSurface.copy(alpha = 0.78f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (paired) {
+                                            TextButton(
+                                                text = "吊销",
+                                                onClick = onUnpair,
+                                                insideMargin = androidx.compose.foundation.layout.PaddingValues(
+                                                    horizontal = 12.dp,
+                                                    vertical = 6.dp
+                                                )
                                             )
                                         }
                                     }
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = heroTitle,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = heroSubtitle,
-                                            fontSize = 13.sp,
-                                            color = colors.onSurfaceVariantSummary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (paired) {
-                                        TextButton(
-                                            text = "吊销",
-                                            onClick = onUnpair,
-                                            insideMargin = androidx.compose.foundation.layout.PaddingValues(
-                                                horizontal = 12.dp,
-                                                vertical = 6.dp
-                                            )
-                                        )
-                                    }
-                                }
 
-                                when {
-                                    online -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        TextButton(
-                                            text = "推送剪贴板",
-                                            onClick = onPushNow,
-                                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                                            modifier = Modifier.weight(1.3f)
-                                        )
-                                        TextButton(
-                                            text = "断开",
-                                            onClick = onDisconnect,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    paired && manualDisconnect -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        TextButton(
-                                            text = "重新连接",
-                                            onClick = onReconnect,
-                                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                                            modifier = Modifier.weight(1.3f)
-                                        )
-                                        TextButton(
-                                            text = "暂存剪贴板",
-                                            onClick = onPushNow,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    paired -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        TextButton(
-                                            text = "立即重连",
-                                            onClick = onReconnect,
-                                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                                            modifier = Modifier.weight(1.3f)
-                                        )
-                                        TextButton(
-                                            text = "暂存剪贴板",
-                                            onClick = onPushNow,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        TextButton(
-                                            text = "扫码配对电脑",
-                                            onClick = onScanQr,
-                                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                                            modifier = Modifier.weight(1.4f)
-                                        )
-                                        TextButton(
-                                            text = "手动输入",
-                                            onClick = onOpenPairDialog,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                    when {
+                                        online -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            TextButton(
+                                                text = "推送剪贴板",
+                                                onClick = onPushNow,
+                                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                                                modifier = Modifier.weight(1.3f)
+                                            )
+                                            TextButton(
+                                                text = "断开",
+                                                onClick = onDisconnect,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        paired && manualDisconnect -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            TextButton(
+                                                text = "重新连接",
+                                                onClick = onReconnect,
+                                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                                                modifier = Modifier.weight(1.3f)
+                                            )
+                                            TextButton(
+                                                text = "暂存剪贴板",
+                                                onClick = onPushNow,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        paired -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            TextButton(
+                                                text = "立即重连",
+                                                onClick = onReconnect,
+                                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                                                modifier = Modifier.weight(1.3f)
+                                            )
+                                            TextButton(
+                                                text = "暂存剪贴板",
+                                                onClick = onPushNow,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            TextButton(
+                                                text = "扫码配对电脑",
+                                                onClick = onScanQr,
+                                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                                                modifier = Modifier.weight(1.4f)
+                                            )
+                                            TextButton(
+                                                text = "手动输入",
+                                                onClick = onOpenPairDialog,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                 }
                             }
