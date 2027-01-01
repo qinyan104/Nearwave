@@ -458,7 +458,7 @@ public sealed partial class MainWindow : Window
                     BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(10, 9, 10, 9)
+                    Padding = new Thickness(12, 10, 10, 10)
                 };
 
                 var row = new Grid { ColumnSpacing = 12 };
@@ -466,40 +466,22 @@ public sealed partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var thumb = new Border
+                var iconBadge = new Border
                 {
-                    Width = 30,
-                    Height = 52,
-                    CornerRadius = new CornerRadius(6),
-                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
-                    BorderThickness = new Thickness(0.5),
-                    Opacity = d.Connected ? 1.0 : 0.55,
-                    VerticalAlignment = VerticalAlignment.Center
+                    Width = 36,
+                    Height = 36,
+                    CornerRadius = new CornerRadius(9),
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new FontIcon
+                    {
+                        Glyph = DeviceGlyph(d.Platform),
+                        FontSize = 16,
+                        Foreground = GetThemeBrush(d.Connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
                 };
-                if (_peerWallpaperBytes is { Length: > 0 })
-                {
-                    thumb.Background = new ImageBrush
-                    {
-                        ImageSource = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(
-                            new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}")),
-                        Stretch = Stretch.UniformToFill,
-                        AlignmentY = AlignmentY.Center
-                    };
-                }
-                else
-                {
-                    thumb.Background = new LinearGradientBrush
-                    {
-                        StartPoint = new Windows.Foundation.Point(0, 0),
-                        EndPoint = new Windows.Foundation.Point(1, 1),
-                        GradientStops =
-                        {
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xD9, 0xEE, 0xFF), Offset = 0 },
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xF3, 0xF6, 0xFB), Offset = 0.5 },
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xE7, 0xE2, 0xFB), Offset = 1 }
-                        }
-                    };
-                }
 
                 var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 infoStack.Children.Add(new TextBlock
@@ -510,11 +492,19 @@ public sealed partial class MainWindow : Window
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
+                var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                statusRow.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+                {
+                    Width = 6,
+                    Height = 6,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Fill = d.Connected ? GetThemeBrush("SystemFillColorSuccessBrush") : GetThemeBrush("SystemFillColorNeutralBrush")
+                });
                 var lastSeen = d.LastSeenAt > 0 ? FormatTime(d.LastSeenAt) : "";
                 var subtitle = d.Connected
                     ? "在线 · mTLS 1.3"
                     : (string.IsNullOrEmpty(lastSeen) ? "离线" : $"离线 · {lastSeen}");
-                infoStack.Children.Add(new TextBlock
+                statusRow.Children.Add(new TextBlock
                 {
                     Text = subtitle,
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
@@ -522,6 +512,7 @@ public sealed partial class MainWindow : Window
                     Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
+                infoStack.Children.Add(statusRow);
 
                 var actionsPanel = new StackPanel
                 {
@@ -552,10 +543,10 @@ public sealed partial class MainWindow : Window
                 revokeBtn.Click += RevokeDevice_Click;
                 actionsPanel.Children.Add(revokeBtn);
 
-                Grid.SetColumn(thumb, 0);
+                Grid.SetColumn(iconBadge, 0);
                 Grid.SetColumn(infoStack, 1);
                 Grid.SetColumn(actionsPanel, 2);
-                row.Children.Add(thumb);
+                row.Children.Add(iconBadge);
                 row.Children.Add(infoStack);
                 row.Children.Add(actionsPanel);
                 card.Child = row;

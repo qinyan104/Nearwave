@@ -145,13 +145,7 @@ fun HomeScreen(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Unified status & paired-device card (clean surface + standalone rounded wallpaper thumbnail)
-                        val wpImageBitmap = remember(pcWallpaper) { pcWallpaper?.asImageBitmap() }
-                        val fallbackBrush = remember {
-                            Brush.linearGradient(
-                                listOf(Color(0xFFD9EEFF), Color(0xFFF3F6FB), Color(0xFFE7E2FB))
-                            )
-                        }
+                        // Unified status & paired-device card (clean native icon + crisp typography)
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier.padding(18.dp),
@@ -159,32 +153,15 @@ fun HomeScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (paired) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(64.dp)
-                                                .height(38.dp)
-                                                .alpha(if (online) 1f else 0.55f)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(fallbackBrush)
-                                                .border(
-                                                    width = 0.5.dp,
-                                                    color = colors.onSurface.copy(alpha = 0.12f),
-                                                    shape = RoundedCornerShape(8.dp)
-                                                )
-                                        ) {
-                                            if (wpImageBitmap != null) {
-                                                Image(
-                                                    bitmap = wpImageBitmap,
-                                                    contentDescription = heroTitle,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                        }
+                                        MiuixIconBadge(
+                                            icon = Icons.Rounded.Computer,
+                                            tint = heroTint,
+                                            size = 44
+                                        )
                                     } else {
                                         Box(
                                             modifier = Modifier
-                                                .size(48.dp)
+                                                .size(44.dp)
                                                 .clip(CircleShape)
                                                 .background(heroTint.copy(alpha = 0.14f)),
                                             contentAlignment = Alignment.Center
@@ -193,7 +170,7 @@ fun HomeScreen(
                                                 imageVector = heroIcon,
                                                 contentDescription = null,
                                                 tint = heroTint,
-                                                modifier = Modifier.size(26.dp)
+                                                modifier = Modifier.size(24.dp)
                                             )
                                         }
                                     }
@@ -208,13 +185,24 @@ fun HomeScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = heroSubtitle,
-                                            fontSize = 13.sp,
-                                            color = colors.onSurfaceVariantSummary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (paired) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(heroTint)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                            }
+                                            Text(
+                                                text = heroSubtitle,
+                                                fontSize = 13.sp,
+                                                color = colors.onSurfaceVariantSummary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                     if (paired) {
                                         TextButton(
