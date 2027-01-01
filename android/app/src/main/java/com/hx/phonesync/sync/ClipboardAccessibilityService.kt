@@ -45,6 +45,12 @@ class ClipboardAccessibilityService : AccessibilityService() {
         private const val TRIGGER_THROTTLE_MS = 700L
         /** Minimum gap between two catch-up reads. */
         private const val CATCHUP_THROTTLE_MS = 5_000L
+        /**
+         * After one of our own reads has taken focus, the system selection toolbar (and custom
+         * popups) disappear and reappear. Those window events must not chain into another read,
+         * or the toolbar flickers while the user is still selecting text.
+         */
+        private const val SELF_READ_COOLDOWN_MS = 2_000L
 
         fun isEnabledInSettings(context: Context): Boolean {
             val expected = "${context.packageName}/${ClipboardAccessibilityService::class.java.name}"
@@ -68,6 +74,8 @@ class ClipboardAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastTriggerMs = 0L
     private var lastCatchupMs = 0L
+    /** Events arriving before this instant are fallout from our own read; they are ignored. */
+    private var ignoreEventsUntil = 0L
     /** Deadline until which a click/popup is assumed to be the copy action that follows a selection. */
     private var selectionArmedUntil = 0L
     private var lastPkg = ""
@@ -158,6 +166,10 @@ class ClipboardAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString().orEmpty()
         val now = System.currentTimeMillis()
 
+        // A read we just performed makes selection toolbars / popups vanish and reappear. Ignore the
+        // churn so it cannot trigger another read (that feedback loop made the toolbar flicker).
+        if (now < ignoreEventsUntil) return
+
         // Opt-in raw event trace (pref: a11y_raw_log) for diagnosing apps that expose nothing.
         if (prefs.getBoolean("a11y_raw_log", false)) {
             val txt = event.text.joinToString("|") { it?.toString().orEmpty() }
@@ -212,7 +224,6 @@ class ClipboardAccessibilityService : AccessibilityService() {
                         startMenuWatch(pkg, event.windowId)
                         null
                     }
-                    now < selectionArmedUntil -> CopySignal.REASON_ARMED_WINDOW
                     else -> null
                 }
             }
@@ -233,6 +244,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
         selectionArmedUntil = 0L
         stopMenuWatch()
 
+        ignoreEventsUntil = now + SELF_READ_COOLDOWN_MS
         DebugLog.log(this, "A11y", "trigger=$reason pkg=$pkg")
         handler.removeCallbacks(readRunnable)
         handler.postDelayed(readRunnable, delayMs)
@@ -394,6 +406,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - lastCatchupMs < CATCHUP_THROTTLE_MS) return
         lastCatchupMs = now
+        ignoreEventsUntil = now + SELF_READ_COOLDOWN_MS
         DebugLog.log(this, "A11y", "catchup=$reason")
         handler.removeCallbacks(readRunnable)
         handler.postDelayed(readRunnable, 120L)

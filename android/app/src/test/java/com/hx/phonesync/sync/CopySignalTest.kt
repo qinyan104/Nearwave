@@ -198,7 +198,6 @@ class CopySignalTest {
     @Test
     fun `armed triggers cannot pre-empt a menu watch`() {
         assertFalse(CopySignal.triggerAllowed(CopySignal.REASON_ARMED_CLICK, watchingMenu = true))
-        assertFalse(CopySignal.triggerAllowed(CopySignal.REASON_ARMED_WINDOW, watchingMenu = true))
         assertTrue(CopySignal.triggerAllowed(CopySignal.REASON_MENU_CLOSED, watchingMenu = true))
         assertTrue(CopySignal.triggerAllowed(CopySignal.REASON_ARMED_CLICK, watchingMenu = false))
         assertTrue(CopySignal.triggerAllowed(CopySignal.REASON_TOAST, watchingMenu = false))

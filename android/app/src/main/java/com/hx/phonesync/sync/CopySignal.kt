@@ -43,7 +43,6 @@ object CopySignal {
     /** Trigger reasons, used for logging and for the "armed triggers must not pre-empt a menu watch" rule. */
     const val REASON_CLICK = "click"
     const val REASON_ARMED_CLICK = "armed-click"
-    const val REASON_ARMED_WINDOW = "armed-window"
     const val REASON_TOAST = "toast"
     const val REASON_BANNER = "banner"
     const val REASON_MENU_CLOSED = "menu-closed"
@@ -125,7 +124,11 @@ object CopySignal {
     /**
      * While a copy menu is being watched, only its disappearance may fire: an "armed" click in that
      * window is usually just the tap that opened the menu, and reading then would dismiss it.
+     *
+     * Note there is deliberately no "armed window" trigger: a window-changed event after a selection
+     * is produced by the system selection toolbar / handles themselves, and acting on it stole focus
+     * and made selecting text feel glitchy.
      */
     fun triggerAllowed(reason: String, watchingMenu: Boolean): Boolean =
-        !(watchingMenu && (reason == REASON_ARMED_CLICK || reason == REASON_ARMED_WINDOW))
+        !(watchingMenu && reason == REASON_ARMED_CLICK)
 }
