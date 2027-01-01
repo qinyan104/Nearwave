@@ -155,7 +155,7 @@ fun HomeScreen(
                                         bitmap = wpImageBitmap,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
-                                        alpha = if (online) 0.85f else 0.35f,
+                                        alpha = if (online) 1f else 0.45f,
                                         modifier = Modifier.matchParentSize()
                                     )
                                     Box(
@@ -164,9 +164,9 @@ fun HomeScreen(
                                             .background(
                                                 Brush.horizontalGradient(
                                                     colorStops = arrayOf(
-                                                        0f to scrimBase.copy(alpha = 0.88f),
-                                                        0.55f to scrimBase.copy(alpha = 0.62f),
-                                                        1f to scrimBase.copy(alpha = 0.42f)
+                                                        0f to scrimBase.copy(alpha = 0.68f),
+                                                        0.5f to scrimBase.copy(alpha = 0.36f),
+                                                        1f to scrimBase.copy(alpha = 0.14f)
                                                     )
                                                 )
                                             )

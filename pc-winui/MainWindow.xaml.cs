@@ -457,8 +457,24 @@ public sealed partial class MainWindow : Window
                     BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(10),
-                    MinHeight = 68,
-                    Background = new LinearGradientBrush
+                    Height = 72
+                };
+
+                if (_peerWallpaperBytes is { Length: > 0 })
+                {
+                    // ImageBrush auto-clips to CornerRadius and never inflates card height.
+                    card.Background = new ImageBrush
+                    {
+                        ImageSource = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(
+                            new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}")),
+                        Stretch = Stretch.UniformToFill,
+                        AlignmentY = AlignmentY.Bottom,
+                        Opacity = d.Connected ? 1.0 : 0.45
+                    };
+                }
+                else
+                {
+                    card.Background = new LinearGradientBrush
                     {
                         StartPoint = new Windows.Foundation.Point(0, 0),
                         EndPoint = new Windows.Foundation.Point(1, 1),
@@ -467,37 +483,28 @@ public sealed partial class MainWindow : Window
                             new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x22, 0x2A, 0x3A), Offset = 0 },
                             new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x2E, 0x26, 0x40), Offset = 1 }
                         }
-                    }
-                };
-
-                var cardLayers = new Grid();
-
-                if (_peerWallpaperBytes is { Length: > 0 })
-                {
-                    cardLayers.Children.Add(new Image
-                    {
-                        Stretch = Stretch.UniformToFill,
-                        Opacity = d.Connected ? 0.92 : 0.45,
-                        Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(
-                            new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}"))
-                    });
+                    };
                 }
 
                 // Left-heavy scrim keeps foreground text crisp while letting the wallpaper shine through on the right.
-                cardLayers.Children.Add(new Border
+                var scrim = new Border
                 {
+                    CornerRadius = new CornerRadius(9),
                     Background = new LinearGradientBrush
                     {
                         StartPoint = new Windows.Foundation.Point(0, 0),
                         EndPoint = new Windows.Foundation.Point(1, 0),
                         GradientStops =
                         {
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xBA, 0x14, 0x14, 0x18), Offset = 0 },
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0x88, 0x14, 0x14, 0x18), Offset = 0.55 },
-                            new GradientStop { Color = Windows.UI.Color.FromArgb(0x60, 0x14, 0x14, 0x18), Offset = 1 }
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0xB8, 0x12, 0x13, 0x18), Offset = 0 },
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0x78, 0x12, 0x13, 0x18), Offset = 0.52 },
+                            new GradientStop { Color = Windows.UI.Color.FromArgb(0x38, 0x12, 0x13, 0x18), Offset = 1 }
                         }
                     }
-                });
+                };
+
+                var cardLayers = new Grid();
+                cardLayers.Children.Add(scrim);
 
                 var row = new Grid
                 {
