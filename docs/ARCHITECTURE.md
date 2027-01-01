@@ -300,6 +300,7 @@ WebSocket 文本帧统一使用 `SyncMessage`：
 | MIUI 短信复制漏抓 | 它的 Toast 是「已添加到剪贴板」，不在原白名单里 | 改用通用规则（含 `复制/拷贝/copied` 或 `剪贴板/剪切板/粘贴板`，排除否定词），不再逐条枚举 |
 | 解锁补采会重复推送旧内容 | 静默读取没有比对上次结果 | `last_focus_read_hash` 哈希去重，手动入口不受限 |
 | 复制菜单刚弹出就被关掉 | 监视器只看 `rootInActiveWindow`，而弹窗是独立窗口、活跃窗口仍是下面的聊天页 → 第一次轮询（250 ms）就误判「菜单已关闭」并拉起透明窗，抢焦点反而把菜单关了 | 改为扫描 `getWindows()` 全部窗口（需 `flagRetrieveInteractiveWindows`）；菜单必须被真正看到过一次才允许判「已关闭」，并加 1.5 s 宽限期；菜单监视期间屏蔽 armed 类触发 |
+| 修好之后 QQ 菜单不再被关，但「菜单可见」永远判不出来（`menu never visible`） | `getWindows()` 能列出 QQ 的弹窗（windowId=870），但它的节点树取不到文字（各窗口 `txt=` 全空），按标签扫描必然失败 | 改用**窗口身份**判定：记录 menu 事件的 `windowId`，轮询时只看这个窗口是否还在窗口列表里，不再依赖弹窗的节点文本 |
 
 ---
 
@@ -352,7 +353,7 @@ Android 10+ 起，只有**当前拥有前台焦点的应用**可以读系统剪�
 | :--- | :--- | :--- |
 | 点击事件 | `TYPE_VIEW_CLICKED`，文案含 复制 / 拷贝 / 剪切 / copy / cut | 标准菜单项 |
 | Toast / 播报 | `TYPE_NOTIFICATION_STATE_CHANGED` / `TYPE_ANNOUNCEMENT`，文案像复制成功 | 微信、短信、大多数 App |
-| 复制菜单窗口 | `TYPE_WINDOW_STATE_CHANGED` 的文本里有完整的「复制」标签 → 每 250 ms 扫描**所有窗口**（`getWindows()`）看菜单还在不在，**菜单消失即读**；必须先真正看到过菜单、且过了 1.5 s 宽限期，才允许把「看不到」当作「已关闭」 | QQ（点菜单项时一个事件都不发） |
+| 复制菜单窗口 | `TYPE_WINDOW_STATE_CHANGED` 的文本里有完整的「复制」标签 → 记下该事件的 `windowId`，每 250 ms 用 `getWindows()` 看这个窗口还在不在，**窗口消失即读**；必须先真正看到过它、且过了 1.5 s 宽限期，才允许把「看不到」当作「已关闭」 | QQ（点菜单项时一个事件都不发） |
 | 选中后任意操作 | `TYPE_VIEW_TEXT_SELECTION_CHANGED` 且 `fromIndex >= 0 && toIndex > fromIndex` → 武装 6 秒 | 自绘菜单、无文案按钮 |
 
 Toast 判定不靠白名单堆词，而是**通用规则**（按顺序判定）：

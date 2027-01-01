@@ -79,6 +79,8 @@ class ClipboardAccessibilityService : AccessibilityService() {
     /** Set once the copy menu has actually been observed in a window, so a miss is not a close. */
     private var menuWatchSeen = false
     private var menuWatchStartMs = 0L
+    /** Window id carried by the event that announced the copy menu; -1 when unknown. */
+    private var menuWatchWindowId = -1
 
     /**
      * Watches a copy menu until it closes, then reads the clipboard. Some apps (QQ) expose the menu
@@ -111,6 +113,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
                 CopySignal.MenuWatchVerdict.NEVER_SEEN -> {
                     // Never saw the menu; don't guess — a read here would steal focus for nothing.
                     DebugLog.log(this@ClipboardAccessibilityService, "A11y", "menu never visible, skip")
+                    dumpMenuDebug("never")
                     stopMenuWatch()
                 }
                 CopySignal.MenuWatchVerdict.CLOSED -> {
@@ -206,7 +209,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
                     // read yet — the clipboard still holds the old value — and QQ emits no event when
                     // its menu item is tapped. So watch the menu instead: read the moment it closes.
                     CopySignal.hasCopyMenuLabel(joined) -> {
-                        startMenuWatch(pkg)
+                        startMenuWatch(pkg, event.windowId)
                         null
                     }
                     now < selectionArmedUntil -> CopySignal.REASON_ARMED_WINDOW
@@ -235,14 +238,16 @@ class ClipboardAccessibilityService : AccessibilityService() {
         handler.postDelayed(readRunnable, delayMs)
     }
 
-    private fun startMenuWatch(pkg: String) {
+    private fun startMenuWatch(pkg: String, windowId: Int) {
         val now = System.currentTimeMillis()
         if (now < menuWatchDeadline) return // already watching this menu
+        menuWatchWindowId = windowId
         menuWatchDeadline = now + MENU_WATCH_MAX_MS
         menuWatchPkg = pkg
         menuWatchSeen = false
         menuWatchStartMs = now
-        DebugLog.log(this, "A11y", "menu watch start pkg=$pkg")
+        DebugLog.log(this, "A11y", "menu watch start pkg=$pkg win=$menuWatchWindowId")
+        dumpMenuDebug("start")
         handler.removeCallbacks(menuWatchRunnable)
         handler.postDelayed(menuWatchRunnable, MENU_POLL_MS)
     }
@@ -250,6 +255,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
     private fun stopMenuWatch() {
         menuWatchDeadline = 0L
         menuWatchSeen = false
+        menuWatchWindowId = -1
         handler.removeCallbacks(menuWatchRunnable)
     }
 
@@ -261,6 +267,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
      */
     private fun isCopyMenuVisible(): Boolean {
         val all = runCatching { windows }.getOrNull().orEmpty()
+        if (menuWatchWindowId > 0 && all.isNotEmpty() && all.any { it.id == menuWatchWindowId }) return true
         for (w in all) {
             val hit = runCatching {
                 val root = w.root ?: return@runCatching false
@@ -284,6 +291,42 @@ class ClipboardAccessibilityService : AccessibilityService() {
                 root.recycle()
             }
         }.getOrDefault(false)
+    }
+
+    /** Raw-log only: what the accessibility service can actually see while a menu is open. */
+    private fun dumpMenuDebug(tag: String) {
+        val prefs = getSharedPreferences("phonesync", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("a11y_raw_log", false)) return
+        val all = runCatching { windows }.getOrNull().orEmpty()
+        val sb = StringBuilder("$tag wins=${all.size} watchWin=$menuWatchWindowId")
+        for (w in all) {
+            val root = runCatching { w.root }.getOrNull()
+            sb.append(" | id=").append(w.id).append(" type=").append(w.type)
+                .append(" root=").append(if (root == null) "null" else "ok")
+            if (root != null) {
+                val texts = ArrayList<String>()
+                collectNodeTexts(root, 0, texts)
+                sb.append(" txt=").append(texts.joinToString(","))
+                @Suppress("DEPRECATION")
+                root.recycle()
+            }
+        }
+        DebugLog.log(this, "A11y", sb.toString())
+    }
+
+    private fun collectNodeTexts(node: android.view.accessibility.AccessibilityNodeInfo, depth: Int, out: MutableList<String>) {
+        if (depth > 4 || out.size >= 14) return
+        node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        val count = node.childCount.coerceAtMost(12)
+        for (i in 0 until count) {
+            val child = node.getChild(i) ?: continue
+            try {
+                collectNodeTexts(child, depth + 1, out)
+            } finally {
+                @Suppress("DEPRECATION")
+                child.recycle()
+            }
+        }
     }
 
     private fun subtreeHasCopyLabel(node: android.view.accessibility.AccessibilityNodeInfo, depth: Int): Boolean {
