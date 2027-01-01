@@ -14,6 +14,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -38,6 +39,7 @@ import com.hx.phonesync.sync.ClipboardEchoGuard
 import com.hx.phonesync.sync.PcDrive
 import com.hx.phonesync.sync.PcFsEntry
 import com.hx.phonesync.sync.PcRemoteClient
+import com.hx.phonesync.sync.ClipboardAccessibilityService
 import com.hx.phonesync.sync.PhoneClipboardStore
 import com.hx.phonesync.sync.PhoneSyncClient
 import com.hx.phonesync.sync.RemoteClipboardEntry
@@ -67,7 +69,9 @@ class MainActivity : AppCompatActivity() {
     private var pcIp by mutableStateOf("")
     private var statusText by mutableStateOf("未启动")
     private var cacheCount by mutableIntStateOf(0)
-    private var xposedEnabled by mutableStateOf(true)
+    private var a11yEnabled by mutableStateOf(false)
+    private var a11yReady by mutableStateOf(false)
+    private var overlayReady by mutableStateOf(false)
 
     private var clipItems by mutableStateOf<List<RemoteClipboardEntry>>(emptyList())
     private var clipQuery by mutableStateOf("")
@@ -114,7 +118,7 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("root_mode", false).apply()
         }
         pcIp = prefs.getString("pc_ip", "").orEmpty().trim()
-        xposedEnabled = prefs.getBoolean("xposed_sync_enabled", true)
+        a11yEnabled = prefs.getBoolean("a11y_sync_enabled", false)
         colorMode = prefs.getInt("color_mode", 0)
         enableMonet = prefs.getBoolean("enable_monet", false)
         enableBlur = prefs.getBoolean("enable_blur", true)
@@ -175,7 +179,9 @@ class MainActivity : AppCompatActivity() {
                 pcIp = pcIp,
                 statusText = statusText,
                 cacheCount = cacheCount,
-                xposedEnabled = xposedEnabled,
+                a11yEnabled = a11yEnabled,
+                a11yReady = a11yReady,
+                overlayReady = overlayReady,
                 deviceId = localIdentity.deviceId,
                 fingerprint = localIdentity.fingerprint,
                 clipItems = clipItems,
@@ -236,13 +242,28 @@ class MainActivity : AppCompatActivity() {
                     else uploadPicker.launch("*/*")
                 },
                 onFsMkdir = ::mkdirOnPc,
-                onToggleXposed = { enabled ->
-                    xposedEnabled = enabled
-                    prefs.edit()
-                        .putBoolean("xposed_sync_enabled", enabled)
-                        .putBoolean("root_mode", false)
-                        .apply()
-                    toast(if (enabled) "已启用 LSPosed 无感同步接收" else "已暂停无感同步（无需重启）")
+                onToggleA11y = { enabled ->
+                    a11yEnabled = enabled
+                    prefs.edit().putBoolean("a11y_sync_enabled", enabled).apply()
+                    if (enabled && !ClipboardAccessibilityService.isEnabledInSettings(this)) {
+                        toast("请先在系统设置中开启「咫尺剪贴板自动同步」无障碍服务")
+                    } else if (enabled && !ClipboardAccessibilityService.canDrawOverlays(this)) {
+                        toast("请同时开启「显示在其他应用上层」悬浮窗权限")
+                    } else {
+                        toast(if (enabled) "已开启无障碍自动剪贴板（实验）" else "已暂停无障碍自动剪贴板")
+                    }
+                    syncRuntimeState()
+                },
+                onOpenA11ySettings = {
+                    runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        .onFailure { toast("无法打开无障碍设置") }
+                },
+                onOpenOverlaySettings = {
+                    runCatching {
+                        startActivity(
+                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                        )
+                    }.onFailure { toast("无法打开悬浮窗设置") }
                 },
                 onEditPcIp = { showPairDialog = true },
                 onUnpair = ::doUnpair,
@@ -269,6 +290,9 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
         online = PhoneSyncService.isOnline
         manualDisconnect = prefs.getBoolean("manual_disconnect", false)
+        a11yEnabled = prefs.getBoolean("a11y_sync_enabled", false)
+        a11yReady = ClipboardAccessibilityService.isEnabledInSettings(this)
+        overlayReady = ClipboardAccessibilityService.canDrawOverlays(this)
         statusText = PhoneSyncService.lastStatus.ifBlank { if (pcIp.isNotEmpty()) "等待连接..." else "请先配对" }
         cacheCount = runCatching { clipStore.loadAll().size }.getOrDefault(0)
         val saved = prefs.getString("pc_ip", "").orEmpty().trim()

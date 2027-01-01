@@ -137,7 +137,9 @@ fun PhoneSyncApp(
     pcIp: String,
     statusText: String,
     cacheCount: Int,
-    xposedEnabled: Boolean,
+    a11yEnabled: Boolean,
+    a11yReady: Boolean,
+    overlayReady: Boolean,
     deviceId: String,
     fingerprint: String,
     clipItems: List<RemoteClipboardEntry>,
@@ -175,7 +177,9 @@ fun PhoneSyncApp(
     onFsDownload: (PcFsEntry) -> Unit,
     onFsUploadClick: () -> Unit,
     onFsMkdir: (String) -> Unit,
-    onToggleXposed: (Boolean) -> Unit,
+    onToggleA11y: (Boolean) -> Unit,
+    onOpenA11ySettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
     onEditPcIp: () -> Unit,
     onUnpair: () -> Unit,
     onRequestPermissions: () -> Unit,
@@ -286,7 +290,9 @@ fun PhoneSyncApp(
                         pcIp = pcIp,
                         statusText = statusText,
                         cacheCount = cacheCount,
-                        xposedEnabled = xposedEnabled,
+                        a11yEnabled = a11yEnabled,
+                        a11yReady = a11yReady,
+                        overlayReady = overlayReady,
                         onPushNow = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onPushNow()
@@ -348,11 +354,15 @@ fun PhoneSyncApp(
                         enableBlur = enableBlur,
                         bottomInnerPadding = bottomInnerPadding,
                         pcIp = pcIp,
-                        xposedEnabled = xposedEnabled,
-                        onToggleXposed = {
+                        a11yEnabled = a11yEnabled,
+                        a11yReady = a11yReady,
+                        overlayReady = overlayReady,
+                        onToggleA11y = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleXposed(it)
+                            onToggleA11y(it)
                         },
+                        onOpenA11ySettings = onOpenA11ySettings,
+                        onOpenOverlaySettings = onOpenOverlaySettings,
                         colorMode = colorMode,
                         onEditPcIp = onEditPcIp,
                         onUnpair = { showUnpairConfirm = true },

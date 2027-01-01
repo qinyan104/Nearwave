@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_clipboard_desc">咫尺（Nearwave）仅监听“复制 / 已复制”界面提示以自动触发一次前台剪贴板读取，不读取屏幕正文、不修改系统剪贴板。可随时关闭。</string>
+</resources>

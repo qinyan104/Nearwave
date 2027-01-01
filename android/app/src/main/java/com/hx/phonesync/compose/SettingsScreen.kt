@@ -38,8 +38,12 @@ fun SettingsScreen(
     enableBlur: Boolean,
     bottomInnerPadding: Dp,
     pcIp: String,
-    xposedEnabled: Boolean,
-    onToggleXposed: (Boolean) -> Unit,
+    a11yEnabled: Boolean,
+    a11yReady: Boolean,
+    overlayReady: Boolean,
+    onToggleA11y: (Boolean) -> Unit,
+    onOpenA11ySettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
     colorMode: Int,
     onEditPcIp: () -> Unit,
     onUnpair: () -> Unit,
@@ -95,11 +99,30 @@ fun SettingsScreen(
                             onClick = onEditPcIp
                         )
                         SwitchPreference(
-                            title = "LSPosed 无感同步",
-                            summary = if (xposedEnabled) "即时生效，无需 KSU Root 授权" else "已暂停（仅小组件 / 磁贴 / 分享）",
-                            checked = xposedEnabled,
-                            onCheckedChange = onToggleXposed
+                            title = "无障碍自动剪贴板（实验）",
+                            summary = when {
+                                a11yEnabled && a11yReady && overlayReady -> "免 Root / 免 Shizuku，检测到复制动作后透明窗自动读取"
+                                a11yEnabled && !a11yReady -> "请开启下方「无障碍服务」"
+                                a11yEnabled && !overlayReady -> "请开启下方「悬浮窗权限」"
+                                else -> "当前仅手动推送（磁贴 / 小组件 / 分享）"
+                            },
+                            checked = a11yEnabled,
+                            onCheckedChange = onToggleA11y
                         )
+                        if (a11yEnabled && !a11yReady) {
+                            ArrowPreference(
+                                title = "开启无障碍服务",
+                                summary = "在系统中打开「咫尺剪贴板自动同步」",
+                                onClick = onOpenA11ySettings
+                            )
+                        }
+                        if (a11yEnabled && !overlayReady) {
+                            ArrowPreference(
+                                title = "开启悬浮窗权限",
+                                summary = "允许后台静默拉起 0.05s 透明窗合法读取剪贴板（小米/HyperOS 还需开启「后台弹出界面」）",
+                                onClick = onOpenOverlaySettings
+                            )
+                        }
                         ArrowPreference(
                             title = "通知与媒体权限",
                             summary = "用于后台同步状态、快传进度与相册监听",
@@ -124,7 +147,7 @@ fun SettingsScreen(
                             title = "关于 咫尺",
                             summary = "Nearwave · 版本、设备信息与安全策略",
                             endActions = {
-                                Text("0.2.2", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
+                                Text("0.2.3", fontSize = 13.sp, color = colors.onSurfaceVariantSummary)
                             },
                             onClick = onOpenAbout
                         )

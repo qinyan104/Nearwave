@@ -59,7 +59,9 @@ fun HomeScreen(
     pcIp: String,
     statusText: String,
     cacheCount: Int,
-    xposedEnabled: Boolean,
+    a11yEnabled: Boolean,
+    a11yReady: Boolean,
+    overlayReady: Boolean,
     onPushNow: () -> Unit,
     onDisconnect: () -> Unit,
     onReconnect: () -> Unit,
@@ -275,10 +277,14 @@ fun HomeScreen(
                         // Quick overview card
                         Card(modifier = Modifier.fillMaxWidth()) {
                             ArrowPreference(
-                                title = "无感同步",
+                                title = "自动剪贴板",
                                 endActions = {
                                     Text(
-                                        text = if (xposedEnabled) "LSPosed" else "已暂停",
+                                        text = when {
+                                            a11yEnabled && a11yReady && overlayReady -> "无障碍已启用"
+                                            a11yEnabled -> "待授权"
+                                            else -> "仅手动"
+                                        },
                                         fontSize = 13.sp,
                                         color = colors.onSurfaceVariantSummary
                                     )

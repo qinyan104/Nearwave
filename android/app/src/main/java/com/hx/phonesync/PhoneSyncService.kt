@@ -41,7 +41,7 @@ class PhoneSyncService : Service() {
         @Volatile
         var manualDisconnect: Boolean = false
         @Volatile
-        var rootStatus: String = "标准模式 / LSPosed 无感"
+        var rootStatus: String = "标准模式 / 无障碍可选"
     }
 
     private lateinit var identityManager: DeviceIdentityManager
@@ -151,7 +151,7 @@ class PhoneSyncService : Service() {
                     fileServer.start()
                 }
                 runCatching { photoObserver.register() }
-                rootStatus = "标准模式 / LSPosed 无感"
+                rootStatus = "标准模式 / 无障碍可选"
             }
         }
         return START_STICKY

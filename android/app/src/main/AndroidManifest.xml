@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="false"
@@ -93,26 +94,18 @@
                 android:resource="@xml/widget_status_push_info" />
         </receiver>
 
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="PhoneSync 无感剪贴板同步（Hook system_server ClipboardService）" />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="82" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
-
-        <receiver
-            android:name=".xposed.XposedClipReceiver"
-            android:exported="true">
+        <service
+            android:name=".sync.ClipboardAccessibilityService"
+            android:exported="false"
+            android:label="咫尺剪贴板自动同步"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
-                <action android:name="com.hx.phonesync.ACTION_XPOSED_CLIP" />
+                <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
-        </receiver>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/clipboard_accessibility_config" />
+        </service>
 
         <receiver
             android:name=".BootReceiver"
