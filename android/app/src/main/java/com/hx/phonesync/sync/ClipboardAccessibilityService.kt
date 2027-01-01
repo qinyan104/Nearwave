@@ -67,17 +67,54 @@ class ClipboardAccessibilityService : AccessibilityService() {
         if (pkg == packageName) return
 
         val joined = buildString {
-            event.text?.forEach { if (it != null) append(it).append(' ') }
-            event.contentDescription?.let { append(it) }
+            event.text.forEach { if (it != null) append(it).append(' ') }
+            event.contentDescription?.let { append(it).append(' ') }
+            // Some apps (e.g., QQ) leave event.text empty on custom popup menu buttons
+            // and only expose the label on event.source or a direct child.
+            if (isEmpty() && (
+                    event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                        event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    )
+            ) {
+                runCatching {
+                    val src = event.source ?: return@runCatching
+                    try {
+                        src.text?.let { append(it).append(' ') }
+                        src.contentDescription?.let { append(it).append(' ') }
+                        if (isEmpty()) {
+                            val count = src.childCount.coerceAtMost(4)
+                            for (i in 0 until count) {
+                                val child = src.getChild(i) ?: continue
+                                try {
+                                    child.text?.let { append(it).append(' ') }
+                                    child.contentDescription?.let { append(it).append(' ') }
+                                } finally {
+                                    @Suppress("DEPRECATION")
+                                    child.recycle()
+                                }
+                            }
+                        }
+                    } finally {
+                        @Suppress("DEPRECATION")
+                        src.recycle()
+                    }
+                }
+            }
         }.trim().lowercase()
         if (joined.isEmpty()) return
 
+        @Suppress("DEPRECATION")
         val reason = when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 if (COPY_CLICK_KEYWORDS.any { joined.contains(it) }) "click" else null
             }
-            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
+            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED,
+            AccessibilityEvent.TYPE_ANNOUNCEMENT -> {
                 if (COPY_TOAST_KEYWORDS.any { joined.contains(it) }) "toast" else null
+            }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                // Only match unambiguous completion phrases so merely opening a menu never triggers.
+                if (COPY_TOAST_KEYWORDS.any { joined.contains(it) }) "banner" else null
             }
             else -> null
         } ?: return
