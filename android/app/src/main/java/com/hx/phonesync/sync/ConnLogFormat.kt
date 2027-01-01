@@ -32,6 +32,8 @@ object ConnLogFormat {
                 msg.startsWith("closed code=") -> { state = "reconnecting"; time = m.groupValues[1] }
                 msg.startsWith("retry in") -> { state = "reconnecting"; time = m.groupValues[1] }
                 msg.startsWith("auto-reconnect paused") -> { state = "paused"; time = m.groupValues[1] }
+                msg.startsWith("disconnected manual") -> { state = "manual"; time = m.groupValues[1] }
+                msg.startsWith("service stopped") -> { state = "stopped"; time = m.groupValues[1] }
             }
         }
         val t = time ?: return null
@@ -39,6 +41,8 @@ object ConnLogFormat {
             "connected" -> "已连接电脑（$t 起）"
             "reconnecting" -> "已断开，正在自动重连（$t 起）"
             "paused" -> "已断开，多次重试未成功，已暂停自动重连（$t）"
+            "manual" -> "已手动断开，不会自动重连（$t）"
+            "stopped" -> "连接已中断（后台服务在 $t 停止）"
             else -> null
         }
     }
@@ -46,7 +50,9 @@ object ConnLogFormat {
     fun describe(msg: String): String? = when {
         msg.startsWith("connected") -> "已连接电脑"
         msg.startsWith("connect ignored") -> null
-        msg.startsWith("connect ") -> "开始连接电脑"
+        msg.startsWith("connect ") -> connectLabel(msg)
+        msg.startsWith("disconnected manual") -> "已手动断开"
+        msg.startsWith("service stopped") -> "后台服务停止，连接中断"
         msg.startsWith("openSocket") -> null
         msg.startsWith("network reconnect ignored") -> null
         msg == "network reconnect" -> "网络变化，重新连接"
@@ -55,6 +61,19 @@ object ConnLogFormat {
         msg.startsWith("retry in") -> retry(msg)
         msg.startsWith("auto-reconnect paused") -> "多次重试失败，已暂停自动重连"
         else -> null
+    }
+
+    /** "connect ip=… trigger=manual" → what the user actually did. */
+    private fun connectLabel(msg: String): String {
+        val trigger = msg.substringAfter("trigger=", "").substringBefore(' ').trim()
+        return when (trigger) {
+            "manual" -> "手动连接电脑"
+            "pair" -> "配对完成后连接电脑"
+            "boot" -> "开机后自动连接电脑"
+            "pc" -> "电脑端发起连接"
+            "auto" -> "自动连接电脑"
+            else -> "开始连接电脑"
+        }
     }
 
     private fun reason(raw: String): String {

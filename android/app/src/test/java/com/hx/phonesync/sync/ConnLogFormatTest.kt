@@ -85,6 +85,35 @@ class ConnLogFormatTest {
     }
 
     @Test
+    fun `connection origin is named`() {
+        assertEquals("手动连接电脑", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=manual"))
+        assertEquals("开机后自动连接电脑", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=boot"))
+        assertEquals("电脑端发起连接", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=pc"))
+        assertEquals("配对完成后连接电脑", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=pair"))
+        assertEquals("自动连接电脑", ConnLogFormat.describe("connect ip=10.24.24.87 trigger=auto"))
+    }
+
+    @Test
+    fun `manual disconnect is recorded and ends the connected state`() {
+        val trace = connectedTrace + listOf("[21:20:00.000] Conn: disconnected manual")
+        assertEquals("已手动断开，不会自动重连（21:20:00）", ConnLogFormat.summary(trace))
+        assertTrue(ConnLogFormat.entries(trace).first().text == "已手动断开")
+    }
+
+    @Test
+    fun `service stop and later manual connect both show up`() {
+        val trace = connectedTrace + listOf(
+            "[21:21:00.000] Conn: service stopped",
+            "[21:22:00.000] Conn: connect ip=10.24.24.87 trigger=manual",
+            "[21:22:00.200] Conn: connected ip=10.24.24.87"
+        )
+        val texts = ConnLogFormat.entries(trace).map { it.text }
+        assertTrue(texts.contains("后台服务停止，连接中断"))
+        assertTrue(texts.contains("手动连接电脑"))
+        assertEquals("已连接电脑（21:22:00 起）", ConnLogFormat.summary(trace))
+    }
+
+    @Test
     fun `no trace means no summary`() {
         assertNull(ConnLogFormat.summary(emptyList()))
         assertNull(ConnLogFormat.summary(listOf("[20:00:00.000] Conn: openSocket ip=1.2.3.4")))

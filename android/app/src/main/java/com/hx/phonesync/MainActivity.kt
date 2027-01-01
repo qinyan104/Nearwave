@@ -698,7 +698,7 @@ class MainActivity : AppCompatActivity() {
                         .apply()
                     pcIp = ip
                     remoteClient.resetClient()
-                    startSyncService(ip)
+                    startSyncService(ip, trigger = "pair")
                     toast("已与 $name 建立 mTLS 双向信任")
                     onDone?.invoke()
                 }.onFailure { err ->
@@ -767,10 +767,11 @@ class MainActivity : AppCompatActivity() {
         toast("已解除与电脑的配对")
     }
 
-    private fun startSyncService(ip: String) {
+    private fun startSyncService(ip: String, trigger: String = "manual") {
         val intent = Intent(this, PhoneSyncService::class.java).apply {
             action = PhoneSyncService.ACTION_START
             putExtra(PhoneSyncService.EXTRA_PC_IP, ip)
+            putExtra(PhoneSyncService.EXTRA_TRIGGER, trigger)
         }
         ContextCompat.startForegroundService(this, intent)
     }

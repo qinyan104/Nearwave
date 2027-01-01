@@ -104,7 +104,7 @@ class PhoneSyncClient(
         }
     }
 
-    fun connect(pcIp: String) {
+    fun connect(pcIp: String, trigger: String = "auto") {
         if (pcIp.isBlank()) return
         val newIp = pcIp.trim()
         if (connected.get() && targetIp == newIp && webSocket != null) {
@@ -119,7 +119,7 @@ class PhoneSyncClient(
         wantConnected.set(true)
         failCount = 0
         backoffMs = 2000L
-        onEvent("connect ip=$newIp")
+        onEvent("connect ip=$newIp trigger=$trigger")
         openSocket()
     }
 

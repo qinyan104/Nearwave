@@ -160,6 +160,7 @@ class PhoneFileServer(
             val svc = android.content.Intent(context, com.hx.phonesync.PhoneSyncService::class.java).apply {
                 action = com.hx.phonesync.PhoneSyncService.ACTION_START
                 putExtra(com.hx.phonesync.PhoneSyncService.EXTRA_PC_IP, ip)
+                putExtra(com.hx.phonesync.PhoneSyncService.EXTRA_TRIGGER, "pc")
             }
             runCatching { androidx.core.content.ContextCompat.startForegroundService(context, svc) }
         }

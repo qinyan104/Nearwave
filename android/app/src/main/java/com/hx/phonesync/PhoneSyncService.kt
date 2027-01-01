@@ -32,6 +32,7 @@ class PhoneSyncService : Service() {
         const val ACTION_SYNC_BATCH = "com.hx.phonesync.SYNC_BATCH"
         const val EXTRA_PC_IP = "pc_ip"
         const val EXTRA_TEXT = "text"
+        const val EXTRA_TRIGGER = "trigger"
         const val CHANNEL_ID = "phonesync_fg"
         const val NOTIF_ID = 1001
         @Volatile
@@ -110,6 +111,7 @@ class PhoneSyncService : Service() {
         startForeground(NOTIF_ID, buildNotification(lastStatus))
         when (intent?.action) {
             ACTION_DISCONNECT -> {
+                DebugLog.log(this, "Conn", "disconnected manual")
                 manualDisconnect = true
                 prefs.edit().putBoolean("manual_disconnect", true).apply()
                 syncClient.disconnect()
@@ -146,7 +148,7 @@ class PhoneSyncService : Service() {
                 prefs.edit().putBoolean("manual_disconnect", false).apply()
                 val pcIp = intent?.getStringExtra(EXTRA_PC_IP).orEmpty()
                 if (pcIp.isNotEmpty()) {
-                    syncClient.connect(pcIp)
+                    syncClient.connect(pcIp, intent?.getStringExtra(EXTRA_TRIGGER) ?: "auto")
                 }
                 if (!fileServer.isRunning()) {
                     fileServer.start()
@@ -164,6 +166,7 @@ class PhoneSyncService : Service() {
     }
 
     override fun onDestroy() {
+        DebugLog.log(this, "Conn", "service stopped")
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
         runCatching {
             val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager

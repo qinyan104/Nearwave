@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        DebugLog.log(context, "Conn", "bootreceiver action=${intent.action}")
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val prefs = context.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
         val pcIp = prefs.getString("pc_ip", "").orEmpty()
@@ -17,6 +18,7 @@ class BootReceiver : BroadcastReceiver() {
         val svc = Intent(context, PhoneSyncService::class.java).apply {
             action = PhoneSyncService.ACTION_START
             putExtra(PhoneSyncService.EXTRA_PC_IP, pcIp)
+            putExtra(PhoneSyncService.EXTRA_TRIGGER, "boot")
         }
         ContextCompat.startForegroundService(context, svc)
     }
