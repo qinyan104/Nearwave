@@ -95,15 +95,13 @@ fun HomeScreen(
         else -> Icons.Rounded.CloudOff
     }
     val heroTitle = when {
-        online -> "已连接"
-        paired && manualDisconnect -> "已手动断开"
-        paired -> "未连接"
+        paired -> pcName.ifBlank { pcIp }
         else -> "等待配对"
     }
     val heroSubtitle = when {
-        online -> "mTLS 1.3 · $pcIp"
-        paired && manualDisconnect -> "已暂停自动重连 · $pcIp"
-        paired -> statusText.ifEmpty { "点击重连或检查同一局域网" }
+        online -> "在线 · $pcIp · mTLS 1.3"
+        paired && manualDisconnect -> "已手动断开 · $pcIp"
+        paired -> "未连接 · $pcIp"
         else -> "扫码即可与 Windows 11 建立双向信任"
     }
 
@@ -136,34 +134,54 @@ fun HomeScreen(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Primary 4-state status card
+                        // Unified status & paired-device card
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(
-                                modifier = Modifier.padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(18.dp)
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(heroTint.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = heroIcon,
-                                            contentDescription = null,
-                                            tint = heroTint,
-                                            modifier = Modifier.size(26.dp)
-                                        )
+                                    if (paired) {
+                                        Box(modifier = Modifier.size(48.dp)) {
+                                            MiuixIconBadge(
+                                                icon = Icons.Rounded.Computer,
+                                                tint = colors.onSurfaceVariantSummary,
+                                                size = 46
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(13.dp)
+                                                    .align(Alignment.BottomEnd)
+                                                    .clip(CircleShape)
+                                                    .background(heroTint)
+                                                    .border(2.5.dp, colors.surfaceContainer, CircleShape)
+                                            )
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .background(heroTint.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = heroIcon,
+                                                contentDescription = null,
+                                                tint = heroTint,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
                                     }
-                                    Spacer(Modifier.width(16.dp))
+                                    Spacer(Modifier.width(14.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             text = heroTitle,
-                                            fontSize = 19.sp,
+                                            fontSize = 18.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = colors.onSurface
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(Modifier.height(2.dp))
                                         Text(
@@ -172,6 +190,16 @@ fun HomeScreen(
                                             color = colors.onSurfaceVariantSummary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (paired) {
+                                        TextButton(
+                                            text = "吊销",
+                                            onClick = onUnpair,
+                                            insideMargin = androidx.compose.foundation.layout.PaddingValues(
+                                                horizontal = 12.dp,
+                                                vertical = 6.dp
+                                            )
                                         )
                                     }
                                 }
@@ -229,61 +257,6 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                }
-                            }
-                        }
-
-                        // Paired device card (symmetrical with PC tray's paired devices & revoke)
-                        if (paired) {
-                            SmallTitle(text = "已配对设备")
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(modifier = Modifier.size(40.dp)) {
-                                        MiuixIconBadge(
-                                            icon = Icons.Rounded.Computer,
-                                            tint = heroTint,
-                                            size = 38
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(11.dp)
-                                                .align(Alignment.BottomEnd)
-                                                .clip(CircleShape)
-                                                .background(heroTint)
-                                                .border(2.dp, colors.surface, CircleShape)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = pcName.ifBlank { pcIp },
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = colors.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = when {
-                                                online -> "$pcIp · 在线"
-                                                manualDisconnect -> "$pcIp · 已手动断开"
-                                                else -> "$pcIp · 当前离线"
-                                            },
-                                            fontSize = 12.sp,
-                                            color = colors.onSurfaceVariantSummary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    TextButton(
-                                        text = "吊销",
-                                        onClick = onUnpair
-                                    )
                                 }
                             }
                         }
