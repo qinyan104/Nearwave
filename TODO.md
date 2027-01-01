@@ -10,19 +10,21 @@
 - [x] Live hybrid `Z:\` mount via WinFsp + rclone (`Z:\最近拍摄`, `Z:\常用文件`, `Z:\手机存储`), ~70 MB/s LAN wireless transfer
 - [x] Least-privilege security: remote file `DELETE` disabled (`403 Forbidden`) on both ends
 - [x] Offline/moved file availability status + thumbnail fallback & LRU pruning
-- [x] Core unit tests (`loopguard`, `filterPrivateGateways`, `isHiddenRemoteEntry`, `DELETE 403`, `DibToPNG`, `PruneDir`)
+- [x] Core unit tests (`loopguard`, `filterPrivateGateways`, `isHiddenRemoteEntry`, `DELETE 403`, `DibToPNG`, `PruneDir`, `pair_uri`, `security_hardening`, `transfer_bench`, `upload_resume`)
 - [x] Custom app branding & icon (`docs/nearwave-icon.png`)
 - [x] README screenshots, comparison table, Mermaid architecture diagram & Star History chart
-- [x] GitHub Actions CI (`.github/workflows/ci.yml`)
-- [x] Tag-triggered Release workflow (`.github/workflows/release.yml`: Windows portable zip + optional Android debug APK)
-- [x] Gradle wrapper (`gradlew` / `gradlew.bat`) for one-command Android builds
-- [x] Reproducible PC clipboard hot-path benchmark suite (`scripts/bench.ps1`, `pc/internal/clipboard/bench_test.go`)
-- [x] QR code pairing (`nearwave://pair?...`, Go `/api/pair/qr.png`, WinUI 3 QR card + copy link, Android ZXing offline scanner + paste link)
-- [x] Strict Android APK CI job in `release.yml` (verified green on `v0.2.2`)
-- [x] HTTP Range resumable file download (`.part` + `Range: bytes=<offset>-`) & 16 MB loopback transfer benchmark (`scripts/bench.ps1`)
+- [x] GitHub Actions CI (`.github/workflows/ci.yml`) & strict dual-platform Release workflow (`v0.2.3`)
+- [x] Gradle wrapper (`gradlew` / `gradlew.bat`) & optional release signing config
+- [x] Reproducible benchmark suite (`scripts/bench.ps1`: clipboard hot-path + 16 MB Range download)
+- [x] QR code pairing (`nearwave://pair?...`, virtual adapter filter, Go `/api/pair/qr.png`, WinUI 3 QR card, Android one-tap offline ZXing scanner)
 - [x] Security hardening (5-attempt pair lockout, QR `fp` MITM check, PC protected paths, TLS fingerprint cache, quick-drop auto-rename, bounded Android thread pool)
-- [x] Paired devices management & one-click revoke (`GET /api/devices`, `POST /api/devices/revoke`, WinUI 3 Settings card)
+- [x] Paired devices management, one-click revoke & symmetric manual disconnect (RFC 6455 close `1000` + `manual_disconnect`)
+- [x] Bidirectional resumable file transfers (download `.part` + `Range`, upload `upload-status` + `offset/total` + `409 Conflict`)
+- [x] Redesigned Android HomeScreen (4-state card, direct reconnect with silent UDP fallback, decluttered SettingsScreen)
+- [x] Architecture & design review summary (`docs/ARCHITECTURE.md`)
 
 ## Next
-- [ ] Switch Android Release job to signed release APK (once keystore secrets are configured)
-- [ ] Optional notification mirror / OTP code quick-copy (opt-in, least-privilege)
+- [ ] Real-world daily dogfooding on HyperOS + Windows 11 (collect real friction & bugs before adding new features)
+- [ ] Add GitHub Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) to switch Releases to signed APK
+- [ ] Refresh README Android screenshots to match the `v0.2.3` redesigned HomeScreen & QR pairing card
+- [ ] Optional notification mirror / OTP code quick-copy (evaluate after dogfooding)

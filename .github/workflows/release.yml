@@ -102,16 +102,36 @@ jobs:
 
       - name: Build Android APK via Gradle Wrapper
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Building signed release APK..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks" ./gradlew assembleRelease --no-daemon
+            echo "apk_mode=release" >> "$GITHUB_ENV"
+          else
+            echo "Signing secrets not configured; falling back to debug APK."
+            ./gradlew assembleDebug --no-daemon
+            echo "apk_mode=debug" >> "$GITHUB_ENV"
+          fi
 
       - name: Stage APK artifact
         run: |
           mkdir -p dist-android
           TAG="${{ steps.version.outputs.tag }}"
-          APK_NAME="Nearwave-${TAG}-android-debug.apk"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-android/${APK_NAME}"
+          if [ "${apk_mode}" = "release" ]; then
+            APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+            APK_NAME="Nearwave-${TAG}-android-release.apk"
+          else
+            APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+            APK_NAME="Nearwave-${TAG}-android-debug.apk"
+          fi
+          cp "${APK_SRC}" "dist-android/${APK_NAME}"
           (cd dist-android && sha256sum "${APK_NAME}" > SHA256SUMS-android.txt)
 
       - name: Upload Android APK artifact
