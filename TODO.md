@@ -22,10 +22,11 @@
 - [x] Bidirectional resumable file transfers (download `.part` + `Range`, upload `upload-status` + `offset/total` + `409 Conflict`)
 - [x] Redesigned Android HomeScreen (4-state card, direct reconnect with silent UDP fallback, decluttered SettingsScreen)
 - [x] Architecture & design review summary (`docs/ARCHITECTURE.md`)
+- [x] Release signing configured (keystore generated locally, 4 GitHub Secrets set, `assembleRelease` verified signed)
+- [x] Connection lifecycle log (`Conn` tag) + in-app 连接记录 dialog in Settings
 - [x] Zero-root clipboard detection hardened: 4 app-agnostic triggers (click / Toast / copy-menu dismissal / post-selection), generic Toast rule instead of a vendor word list, unlock + app-open catch-up, SHA-256 silent-read dedup; verified on WeChat / QQ / MIUI SMS
 
 ## Next
 - [ ] Real-world daily dogfooding on HyperOS + Windows 11 (collect real friction & bugs before adding new features)
-- [ ] Add GitHub Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) to switch Releases to signed APK
 - [ ] Refresh README Android screenshots to match the `v0.2.3` redesigned HomeScreen & QR pairing card
 - [ ] Optional notification mirror / OTP code quick-copy (evaluate after dogfooding)

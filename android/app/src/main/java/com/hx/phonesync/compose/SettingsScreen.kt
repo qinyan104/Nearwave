@@ -52,7 +52,8 @@ fun SettingsScreen(
     onRequestPermissions: () -> Unit,
     onOpenThemeSettings: () -> Unit,
     onOpenAbout: () -> Unit,
-    onWidgetHint: () -> Unit
+    onWidgetHint: () -> Unit,
+    onOpenConnLog: () -> Unit
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
@@ -137,6 +138,11 @@ fun SettingsScreen(
                                 onClick = onOpenOverlaySettings
                             )
                         }
+                        ArrowPreference(
+                            title = "连接记录",
+                            summary = "查看最近与电脑断开 / 重连的时间",
+                            onClick = onOpenConnLog
+                        )
                         ArrowPreference(
                             title = "通知与媒体权限",
                             summary = "用于后台同步状态、快传进度与相册监听",
