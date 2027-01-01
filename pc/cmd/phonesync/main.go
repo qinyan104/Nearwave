@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -334,11 +336,22 @@ func cmdServe(cfg *config.Config) error {
 		time.Sleep(500 * time.Millisecond)
 		_ = webdav.MountDrive(cfg.MountDrive, cfg.WebDAVAddr)
 	}()
+	var shuttingDown atomic.Bool
 	shutdown := func() {
+		if !shuttingDown.CompareAndSwap(false, true) {
+			return
+		}
 		_ = webdav.UnmountDrive(cfg.MountDrive)
 		_ = ln.Close()
 		os.Exit(0)
 	}
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		log.Printf("[Shutdown] caught signal, unmounting %s...", cfg.MountDrive)
+		shutdown()
+	}()
 	go func() {
 		log.Printf("[LocalAPI] http://%s", api.LocalAPIAddr)
 		if err := http.ListenAndServe(api.LocalAPIAddr, api.NewLocalHandler(cfg, id, hostName, st, srv, guard, &paused, shutdown)); err != nil {

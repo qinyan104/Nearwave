@@ -70,9 +70,11 @@ func findRclone() string {
 func MountDrive(drive, addr string) error {
 	url := fmt.Sprintf("http://%s/", strings.TrimRight(addr, "/"))
 
+	// Clear any stale drive mapping left behind by a previous crashed/killed run.
+	_ = UnmountDrive(drive)
+
 	if hasWinFsp() {
 		if rcloneBin := findRclone(); rcloneBin != "" {
-			_ = UnmountDrive(drive)
 			args := []string{
 				"mount", ":webdav:", drive,
 				"--webdav-url", url,
@@ -90,6 +92,7 @@ func MountDrive(drive, addr string) error {
 			cmd := exec.Command(rcloneBin, args...)
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 			if err := cmd.Start(); err == nil {
+				attachKillOnCloseJob(cmd.Process)
 				mountMu.Lock()
 				rcloneProc = cmd
 				lastMountMode = "WinFsp (rclone)"

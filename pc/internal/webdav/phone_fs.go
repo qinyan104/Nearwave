@@ -284,10 +284,21 @@ func (p *PhoneFS) Rename(_ context.Context, _, _ string) error {
 	return os.ErrPermission
 }
 
+const offlineNoticeName = "手机当前离线.txt"
+const offlineNoticeBody = "手机当前未连接，打开手机端「咫尺」并确保与电脑处于同一网络后，刷新即可浏览手机文件。\r\n"
+
+func (p *PhoneFS) isOffline() bool {
+	ip, certPEM, ok := p.peerFn()
+	return !ok || ip == "" || len(certPEM) == 0
+}
+
 func (p *PhoneFS) Stat(_ context.Context, name string) (os.FileInfo, error) {
 	rel := cleanRel(name)
 	if rel == "" {
 		return remoteFileInfo{remoteEntry{Name: "手机存储", IsDir: true, ModMs: time.Now().UnixMilli()}}, nil
+	}
+	if rel == offlineNoticeName && p.isOffline() {
+		return remoteFileInfo{remoteEntry{Name: offlineNoticeName, IsDir: false, Size: int64(len(offlineNoticeBody)), ModMs: time.Now().UnixMilli()}}, nil
 	}
 	e, err := p.statRemote(rel)
 	if err != nil {
@@ -304,6 +315,14 @@ func (p *PhoneFS) OpenFile(_ context.Context, name string, flag int, _ os.FileMo
 	}
 	if rel == "" {
 		return &remoteFile{p: p, rel: "", info: remoteEntry{Name: "手机存储", IsDir: true, ModMs: time.Now().UnixMilli()}}, nil
+	}
+	if rel == offlineNoticeName && p.isOffline() {
+		return &remoteFile{
+			p:    p,
+			rel:  rel,
+			info: remoteEntry{Name: offlineNoticeName, IsDir: false, Size: int64(len(offlineNoticeBody)), ModMs: time.Now().UnixMilli()},
+			body: io.NopCloser(strings.NewReader(offlineNoticeBody)),
+		}, nil
 	}
 	e, err := p.statRemote(rel)
 	if err != nil {
@@ -340,13 +359,26 @@ func (f *remoteFile) Readdir(count int) ([]os.FileInfo, error) {
 		return nil, os.ErrInvalid
 	}
 	if f.entries == nil {
-		raw, err := f.p.listRemote(f.rel)
-		if err != nil {
-			return nil, err
-		}
-		f.entries = make([]os.FileInfo, 0, len(raw))
-		for _, e := range raw {
-			f.entries = append(f.entries, remoteFileInfo{e})
+		if f.rel == "" && f.p.isOffline() {
+			f.entries = []os.FileInfo{
+				remoteFileInfo{remoteEntry{Name: offlineNoticeName, IsDir: false, Size: int64(len(offlineNoticeBody)), ModMs: time.Now().UnixMilli()}},
+			}
+		} else {
+			raw, err := f.p.listRemote(f.rel)
+			if err != nil {
+				if f.rel == "" {
+					f.entries = []os.FileInfo{
+						remoteFileInfo{remoteEntry{Name: offlineNoticeName, IsDir: false, Size: int64(len(offlineNoticeBody)), ModMs: time.Now().UnixMilli()}},
+					}
+				} else {
+					return nil, err
+				}
+			} else {
+				f.entries = make([]os.FileInfo, 0, len(raw))
+				for _, e := range raw {
+					f.entries = append(f.entries, remoteFileInfo{e})
+				}
+			}
 		}
 	}
 	if count <= 0 {
