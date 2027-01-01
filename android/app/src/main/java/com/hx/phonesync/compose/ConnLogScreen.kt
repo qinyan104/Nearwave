@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hx.phonesync.DebugLog
+import com.hx.phonesync.sync.ConnLogFormat
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -46,7 +47,9 @@ fun ConnLogScreen(
     val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
         rememberLayerBackdrop(backgroundColor = colors.surface)
     } else null
-    val lines = remember { DebugLog.tail(context, "Conn", 50) }
+    val raw = remember { DebugLog.tail(context, "Conn", 80) }
+    val summary = remember { ConnLogFormat.summary(raw) }
+    val entries = remember { ConnLogFormat.entries(raw) }
 
     Scaffold(
         topBar = {
@@ -81,30 +84,38 @@ fun ConnLogScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
-                    Text(
-                        text = "最近 50 条与电脑的连接事件（手机本地时间）。断线、重试、失败原因都在这里。",
-                        fontSize = 13.sp,
-                        color = colors.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
-                    )
-                }
-                if (lines.isEmpty()) {
-                    item {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(text = "暂无记录", fontSize = 14.sp, color = colors.onSurfaceVariantSummary)
-                            }
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = summary ?: "暂无连接记录",
+                                fontSize = 16.sp,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "最近与电脑的连接情况",
+                                fontSize = 12.sp,
+                                color = colors.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
                         }
                     }
+                }
+                if (entries.isEmpty()) {
+                    item {
+                        Text(
+                            text = "暂无更多记录",
+                            fontSize = 13.sp,
+                            color = colors.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                    }
                 } else {
-                    items(lines) { line ->
+                    items(entries) { e ->
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = line.removePrefix("[").replaceFirst("] ", "  "),
-                                fontSize = 12.sp,
-                                color = colors.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text(text = e.text, fontSize = 14.sp, color = colors.onSurface)
+                                Text(text = e.time, fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
+                            }
                         }
                     }
                 }
