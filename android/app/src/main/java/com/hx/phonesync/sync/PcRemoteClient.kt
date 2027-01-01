@@ -86,6 +86,30 @@ class PcRemoteClient(
         }
     }
 
+    fun fetchWallpaper(pcIp: String): Result<ByteArray> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/wallpaper"
+            val req = Request.Builder().url(url).get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                resp.body?.bytes() ?: error("empty wallpaper")
+            }
+        }
+    }
+
+    fun uploadWallpaper(pcIp: String, bytes: ByteArray): Result<Boolean> {
+        return runCatching {
+            val url = "${baseUrl(pcIp)}/api/v1/wallpaper"
+            val req = Request.Builder()
+                .url(url)
+                .post(bytes.toRequestBody("image/jpeg".toMediaType()))
+                .build()
+            client().newCall(req).execute().use { resp ->
+                resp.isSuccessful
+            }
+        }
+    }
+
     fun fetchClipboard(pcIp: String, query: String = "", source: String = "all", limit: Int = 80): Result<List<RemoteClipboardEntry>> {
         return runCatching {
             val url = "${baseUrl(pcIp)}/api/v1/clipboard?q=${enc(query)}&source=${enc(source)}&limit=$limit"

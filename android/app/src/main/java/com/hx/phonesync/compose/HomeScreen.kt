@@ -1,5 +1,6 @@
 package com.hx.phonesync.compose
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
@@ -24,11 +26,15 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -63,6 +69,7 @@ fun HomeScreen(
     manualDisconnect: Boolean,
     pcIp: String,
     pcName: String,
+    pcWallpaper: Bitmap?,
     statusText: String,
     cacheCount: Int,
     a11yEnabled: Boolean,
@@ -146,26 +153,12 @@ fun HomeScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (paired) {
-                                        Box(modifier = Modifier.size(56.dp)) {
-                                            Image(
-                                                painter = painterResource(id = R.drawable.device_laptop),
-                                                contentDescription = heroTitle,
-                                                contentScale = ContentScale.Fit,
-                                                alpha = if (online) 1f else 0.72f,
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .align(Alignment.Center)
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(13.dp)
-                                                    .align(Alignment.BottomEnd)
-                                                    .padding(1.dp)
-                                                    .clip(CircleShape)
-                                                    .background(heroTint)
-                                                    .border(2.dp, colors.surfaceContainer, CircleShape)
-                                            )
-                                        }
+                                        FrontLaptopDeviceFrame(
+                                            wallpaper = pcWallpaper,
+                                            online = online,
+                                            statusColor = heroTint,
+                                            dotBorderColor = colors.surfaceContainer
+                                        )
                                     } else {
                                         Box(
                                             modifier = Modifier
@@ -317,5 +310,102 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FrontLaptopDeviceFrame(
+    wallpaper: Bitmap?,
+    online: Boolean,
+    statusColor: Color,
+    dotBorderColor: Color
+) {
+    val imageBitmap = remember(wallpaper) { wallpaper?.asImageBitmap() }
+    val fallbackBrush = remember {
+        Brush.linearGradient(
+            listOf(Color(0xFFD9EEFF), Color(0xFFF3F6FB), Color(0xFFE7E2FB))
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .width(64.dp)
+            .height(48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.alpha(if (online) 1f else 0.78f)
+        ) {
+            // Lid / display bezel
+            Box(
+                modifier = Modifier
+                    .width(54.dp)
+                    .height(35.dp)
+                    .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 1.dp, bottomEnd = 1.dp))
+                    .background(Color(0xFF1F2329))
+                    .border(
+                        width = 1.dp,
+                        color = Color(0xFFD0D5DC),
+                        shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 1.dp, bottomEnd = 1.dp)
+                    )
+                    .padding(start = 2.5.dp, end = 2.5.dp, top = 3.dp, bottom = 2.5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(fallbackBrush)
+                ) {
+                    if (imageBitmap != null) {
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = "电脑壁纸",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                // Subtle webcam dot
+                Box(
+                    modifier = Modifier
+                        .size(2.dp)
+                        .align(Alignment.TopCenter)
+                        .clip(CircleShape)
+                        .background(Color(0xFF4A5058))
+                )
+            }
+            // Brushed silver laptop base lip + center notch
+            Box(
+                modifier = Modifier
+                    .width(62.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp, topStart = 0.5.dp, topEnd = 0.5.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFFE5E9EE), Color(0xFFBFC6CF))
+                        )
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(10.dp)
+                        .height(1.5.dp)
+                        .align(Alignment.TopCenter)
+                        .clip(RoundedCornerShape(bottomStart = 1.dp, bottomEnd = 1.dp))
+                        .background(Color(0xFF9EA6B2))
+                )
+            }
+        }
+
+        // Status dot overlay
+        Box(
+            modifier = Modifier
+                .size(12.dp)
+                .align(Alignment.BottomEnd)
+                .clip(CircleShape)
+                .background(statusColor)
+                .border(2.dp, dotBorderColor, CircleShape)
+        )
     }
 }

@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private var manualDisconnect by mutableStateOf(false)
     private var pcIp by mutableStateOf("")
     private var pcName by mutableStateOf("")
+    private var pcWallpaperBitmap by mutableStateOf<Bitmap?>(null)
     private var statusText by mutableStateOf("未启动")
     private var cacheCount by mutableIntStateOf(0)
     private var a11yEnabled by mutableStateOf(false)
@@ -124,6 +125,10 @@ class MainActivity : AppCompatActivity() {
         }
         pcIp = prefs.getString("pc_ip", "").orEmpty().trim()
         pcName = prefs.getString("pc_name", "").orEmpty().trim()
+        val cachedWp = File(filesDir, "pc_wallpaper.jpg")
+        if (cachedWp.exists()) {
+            pcWallpaperBitmap = runCatching { BitmapFactory.decodeFile(cachedWp.absolutePath) }.getOrNull()
+        }
         a11yEnabled = prefs.getBoolean("a11y_sync_enabled", false)
         catchupEnabled = prefs.getBoolean("a11y_catchup_enabled", true)
         colorMode = prefs.getInt("color_mode", 0)
@@ -185,6 +190,7 @@ class MainActivity : AppCompatActivity() {
                 manualDisconnect = manualDisconnect,
                 pcIp = pcIp,
                 pcName = pcName,
+                pcWallpaper = pcWallpaperBitmap,
                 statusText = statusText,
                 cacheCount = cacheCount,
                 a11yEnabled = a11yEnabled,
@@ -296,11 +302,17 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 online = isOn
                 statusText = status
-                if (isOn) refreshPcNameIfNeeded()
+                if (isOn) {
+                    refreshPcNameIfNeeded()
+                    syncWallpapersIfNeeded()
+                }
             }
         }
         syncRuntimeState()
-        if (online) refreshPcNameIfNeeded()
+        if (online) {
+            refreshPcNameIfNeeded()
+            syncWallpapersIfNeeded()
+        }
         catchupClipboardOnForeground()
         maybeAutoConnectOnForeground()
         uiHandler.removeCallbacks(refreshTick)
@@ -795,6 +807,8 @@ class MainActivity : AppCompatActivity() {
         stopService(Intent(this, PhoneSyncService::class.java))
         pcIp = ""
         pcName = ""
+        pcWallpaperBitmap = null
+        runCatching { File(filesDir, "pc_wallpaper.jpg").delete() }
         online = false
         statusText = "已解除配对，请重新扫码配对"
         clipItems = emptyList()
@@ -805,6 +819,60 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var lastPcNameFetchAt = 0L
+    private var lastWallpaperSyncAt = 0L
+
+    private fun syncWallpapersIfNeeded() {
+        val ip = pcIp.trim()
+        if (ip.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastWallpaperSyncAt < 30_000L) return
+        lastWallpaperSyncAt = now
+        io.execute {
+            // 1. Pull PC desktop wallpaper thumbnail -> cache locally for instant display.
+            remoteClient.fetchWallpaper(ip).onSuccess { bytes ->
+                if (bytes.isNotEmpty()) {
+                    val f = File(filesDir, "pc_wallpaper.jpg")
+                    runCatching { f.writeBytes(bytes) }
+                    val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                    if (bmp != null) {
+                        runOnUiThread { pcWallpaperBitmap = bmp }
+                    }
+                }
+            }
+
+            // 2. Best-effort extract Android static wallpaper -> push thumbnail to PC.
+            val phoneWpBytes = extractPhoneWallpaperThumb() ?: return@execute
+            val hash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(phoneWpBytes)
+                .joinToString("") { "%02x".format(it) }
+            val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+            if (hash == prefs.getString("last_phone_wp_hash", "")) return@execute
+            remoteClient.uploadWallpaper(ip, phoneWpBytes).onSuccess { ok ->
+                if (ok) prefs.edit().putString("last_phone_wp_hash", hash).apply()
+            }
+        }
+    }
+
+    private fun extractPhoneWallpaperThumb(): ByteArray? {
+        return runCatching {
+            val wm = android.app.WallpaperManager.getInstance(this)
+            val drawable = wm.drawable ?: return null
+            val rawW = drawable.intrinsicWidth.takeIf { it > 0 } ?: 720
+            val rawH = drawable.intrinsicHeight.takeIf { it > 0 } ?: 1280
+            val maxW = 240
+            val scale = if (rawW > maxW) maxW.toFloat() / rawW else 1f
+            val tw = (rawW * scale).toInt().coerceAtLeast(1)
+            val th = (rawH * scale).toInt().coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            drawable.setBounds(0, 0, tw, th)
+            drawable.draw(canvas)
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            bmp.recycle()
+            out.toByteArray()
+        }.getOrNull()
+    }
 
     private fun refreshPcNameIfNeeded() {
         val ip = pcIp.trim()
