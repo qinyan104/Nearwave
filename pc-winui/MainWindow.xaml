@@ -417,7 +417,7 @@
                             <Border Height="1" Background="#16FFFFFF" Margin="0,2" />
                             <StackPanel Spacing="6">
                                 <TextBlock Text="已配对设备" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <StackPanel x:Name="PairedDevicesList" Spacing="6" />
+                                <StackPanel x:Name="PairedDevicesList" Spacing="8" />
                                 <TextBlock
                                     x:Name="NoPairedDevicesText"
                                     Text="暂无已配对设备"
@@ -427,15 +427,53 @@
                             </StackPanel>
 
                             <Border Height="1" Background="#16FFFFFF" Margin="0,2" />
-                            <TextBlock Text="本机 SHA-256 指纹" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <TextBlock
-                                x:Name="FingerprintText"
-                                Text="-"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                FontFamily="Consolas"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                TextWrapping="Wrap"
-                                IsTextSelectionEnabled="True" />
+                            <StackPanel Spacing="6">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Text="本机指纹"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        VerticalAlignment="Center" />
+                                    <TextBlock
+                                        x:Name="FingerprintSummaryText"
+                                        Grid.Column="1"
+                                        Text="-"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        FontFamily="Consolas"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextTrimming="CharacterEllipsis"
+                                        VerticalAlignment="Center" />
+                                    <Button
+                                        x:Name="ToggleFingerprintBtn"
+                                        Grid.Column="2"
+                                        Content="详情"
+                                        Padding="8,2"
+                                        FontSize="11"
+                                        Click="ToggleFingerprintBtn_Click" />
+                                </Grid>
+                                <StackPanel x:Name="FingerprintDetailsPanel" Spacing="6" Visibility="Collapsed">
+                                    <TextBlock
+                                        x:Name="FingerprintText"
+                                        Text="-"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        FontFamily="Consolas"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="Wrap"
+                                        IsTextSelectionEnabled="True" />
+                                    <Button
+                                        Content="复制完整指纹"
+                                        Padding="8,2"
+                                        FontSize="11"
+                                        HorizontalAlignment="Left"
+                                        Click="CopyFingerprint_Click" />
+                                </StackPanel>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

@@ -111,6 +111,8 @@ public sealed partial class MainWindow : Window
     private bool _isVisible;
     private bool _isSettings;
     private bool _showPairWhenConnected;
+    private bool _showFingerprintDetails;
+    private string _fullFingerprint = "";
     private bool _suppressToggles;
     private string _filterSource = "all";
     private string _lastListSig = "";
@@ -389,7 +391,11 @@ public sealed partial class MainWindow : Window
 
             PairCodeText.Text = string.IsNullOrWhiteSpace(s.PairCode) ? "------" : s.PairCode;
             PairIpText.Text = string.IsNullOrWhiteSpace(s.PairIP) ? "IP: -" : $"IP: {s.PairIP}";
-            FingerprintText.Text = string.IsNullOrWhiteSpace(s.Fingerprint) ? "-" : s.Fingerprint;
+            _fullFingerprint = s.Fingerprint ?? "";
+            FingerprintText.Text = string.IsNullOrWhiteSpace(_fullFingerprint) ? "-" : _fullFingerprint;
+            FingerprintSummaryText.Text = string.IsNullOrWhiteSpace(_fullFingerprint)
+                ? "-"
+                : (_fullFingerprint.Length > 14 ? $"{_fullFingerprint[..14]}…" : _fullFingerprint);
             var peerLabel = string.IsNullOrWhiteSpace(s.PeerName) ? "Redmi K60" : s.PeerName;
             ConnectedTitleText.Text = $"已连接 · {peerLabel}";
             ConnectedCardRow.Visibility = s.PeerConnected ? Visibility.Visible : Visibility.Collapsed;
@@ -429,7 +435,11 @@ public sealed partial class MainWindow : Window
         try
         {
             var devs = await _http.GetFromJsonAsync<List<DeviceItemDto>>("/api/devices") ?? [];
-            var sig = string.Join(",", devs.Select(d => $"{d.DeviceID}:{(d.Connected ? 1 : 0)}:{d.DeviceName}"));
+            var sig = string.Join(",", devs.Select(d =>
+            {
+                var status = d.Connected ? "online" : FormatTime(d.LastSeenAt);
+                return $"{d.DeviceID}:{(d.Connected ? 1 : 0)}:{d.DeviceName}:{d.Platform}:{status}";
+            }));
             if (sig == _lastDevicesSig)
                 return;
             _lastDevicesSig = sig;
@@ -439,36 +449,80 @@ public sealed partial class MainWindow : Window
 
             foreach (var d in devs)
             {
-                var row = new Grid { ColumnSpacing = 8 };
+                var card = new Border
+                {
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x0D, 0xFF, 0xFF, 0xFF)),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(10, 9, 10, 9)
+                };
+
+                var row = new Grid { ColumnSpacing = 10 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var infoStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-                var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                titleRow.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+                var badgeHost = new Grid
                 {
-                    Width = 6,
-                    Height = 6,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Fill = d.Connected ? GetThemeBrush("SystemFillColorSuccessBrush") : GetThemeBrush("SystemFillColorNeutralBrush")
-                });
-                titleRow.Children.Add(new TextBlock
+                    Width = 38,
+                    Height = 38,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var badgeBg = new Border
                 {
-                    Text = string.IsNullOrWhiteSpace(d.DeviceName) ? d.DeviceID : d.DeviceName,
-                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-                infoStack.Children.Add(titleRow);
+                    Width = 36,
+                    Height = 36,
+                    CornerRadius = new CornerRadius(10),
+                    Background = new SolidColorBrush(d.Connected
+                        ? Windows.UI.Color.FromArgb(0x22, 0x34, 0xC7, 0x59)
+                        : Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Child = new FontIcon
+                    {
+                        Glyph = DeviceGlyph(d.Platform),
+                        FontSize = 16,
+                        Foreground = d.Connected
+                            ? GetThemeBrush("SystemFillColorSuccessBrush")
+                            : GetThemeBrush("TextFillColorSecondaryBrush"),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                var statusDot = new Microsoft.UI.Xaml.Shapes.Ellipse
+                {
+                    Width = 10,
+                    Height = 10,
+                    Fill = d.Connected ? GetThemeBrush("SystemFillColorSuccessBrush") : GetThemeBrush("SystemFillColorNeutralBrush"),
+                    Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x2B, 0x2B, 0x2B)),
+                    StrokeThickness = 2,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Bottom
+                };
+                badgeHost.Children.Add(badgeBg);
+                badgeHost.Children.Add(statusDot);
 
-                var shortFp = d.Fingerprint.Length > 16 ? d.Fingerprint[..16] + "…" : d.Fingerprint;
+                var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 infoStack.Children.Add(new TextBlock
                 {
-                    Text = $"{shortFp} · {(d.Connected ? "在线" : "离线")}",
+                    Text = string.IsNullOrWhiteSpace(d.DeviceName) ? d.DeviceID : d.DeviceName,
+                    Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+                    FontSize = 13,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+
+                var lastSeen = d.LastSeenAt > 0 ? FormatTime(d.LastSeenAt) : "";
+                var subtitle = d.Connected
+                    ? "在线 · mTLS 1.3"
+                    : (string.IsNullOrEmpty(lastSeen) ? "离线" : $"离线 · {lastSeen}");
+                infoStack.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                    FontFamily = new FontFamily("Consolas"),
                     FontSize = 11,
-                    Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
+                    Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
+                    TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
                 var actionsPanel = new StackPanel
@@ -500,14 +554,48 @@ public sealed partial class MainWindow : Window
                 revokeBtn.Click += RevokeDevice_Click;
                 actionsPanel.Children.Add(revokeBtn);
 
-                Grid.SetColumn(infoStack, 0);
-                Grid.SetColumn(actionsPanel, 1);
+                Grid.SetColumn(badgeHost, 0);
+                Grid.SetColumn(infoStack, 1);
+                Grid.SetColumn(actionsPanel, 2);
+                row.Children.Add(badgeHost);
                 row.Children.Add(infoStack);
                 row.Children.Add(actionsPanel);
-                PairedDevicesList.Children.Add(row);
+                card.Child = row;
+
+                if (!string.IsNullOrWhiteSpace(d.Fingerprint))
+                {
+                    var plat = string.IsNullOrWhiteSpace(d.Platform) ? "未知平台" : d.Platform;
+                    ToolTipService.SetToolTip(card, $"平台：{plat}\nSHA-256：{d.Fingerprint}");
+                }
+
+                PairedDevicesList.Children.Add(card);
             }
         }
         catch { }
+    }
+
+    private static string DeviceGlyph(string? platform)
+    {
+        var p = (platform ?? "").Trim().ToLowerInvariant();
+        if (p.Contains("ipad") || p.Contains("tablet") || p.Contains("pad")) return "\uE70A";
+        if (p.Contains("android") || p.Contains("ios") || p.Contains("phone") || p.Contains("mobile")) return "\uE8EA";
+        return "\uE7F4";
+    }
+
+    private void ToggleFingerprintBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _showFingerprintDetails = !_showFingerprintDetails;
+        FingerprintDetailsPanel.Visibility = _showFingerprintDetails ? Visibility.Visible : Visibility.Collapsed;
+        ToggleFingerprintBtn.Content = _showFingerprintDetails ? "收起" : "详情";
+    }
+
+    private void CopyFingerprint_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_fullFingerprint)) return;
+        var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        pkg.SetText(_fullFingerprint);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        ShowToast("已复制完整指纹");
     }
 
     private async void DisconnectDevice_Click(object sender, RoutedEventArgs e)
