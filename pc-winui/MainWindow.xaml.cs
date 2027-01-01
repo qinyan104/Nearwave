@@ -466,22 +466,7 @@ public sealed partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var iconBadge = new Border
-                {
-                    Width = 36,
-                    Height = 36,
-                    CornerRadius = new CornerRadius(9),
-                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new FontIcon
-                    {
-                        Glyph = DeviceGlyph(d.Platform),
-                        FontSize = 16,
-                        Foreground = GetThemeBrush(d.Connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    }
-                };
+                var iconBadge = CreateRoundedDeviceBadge(d.Platform, d.Connected);
 
                 var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 infoStack.Children.Add(new TextBlock
@@ -681,6 +666,62 @@ public sealed partial class MainWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             }
+        };
+    }
+
+    private Border CreateRoundedDeviceBadge(string? platform, bool connected)
+    {
+        var p = (platform ?? "").Trim().ToLowerInvariant();
+        // Material-Rounded-style crisp filled vector paths (24x24 viewbox) matching Android's MiuixIconBadge.
+        string pathData;
+        if (p.Contains("ipad") || p.Contains("tablet") || p.Contains("pad"))
+        {
+            // Rounded tablet
+            pathData = "M19,3H5C3.34,3 2,4.34 2,6v12c0,1.66 1.34,3 3,3h14c1.66,0 3,-1.34 3,-3V6C22,4.34 20.66,3 19,3zM18,19H6V5h12V19zM19.5,13c-0.55,0 -1,-0.45 -1,-1s0.45,-1 1,-1s1,0.45 1,1S20.05,13 19.5,13z";
+        }
+        else if (p.Contains("android") || p.Contains("ios") || p.Contains("phone") || p.Contains("mobile"))
+        {
+            // Rounded smartphone (bold chassis + crisp screen cutout + pill home indicator)
+            pathData = "M16,1.5H8C6.07,1.5 4.5,3.07 4.5,5v14c0,1.93 1.57,3.5 3.5,3.5h8c1.93,0 3.5,-1.57 3.5,-3.5V5C19.5,3.07 17.93,1.5 16,1.5zM17.2,18.2c0,0.66 -0.54,1.2 -1.2,1.2H8c-0.66,0 -1.2,-0.54 -1.2,-1.2V5.8C6.8,5.14 7.34,4.6 8,4.6h8c0.66,0 1.2,0.54 1.2,1.2V18.2zM10.5,20.4h3c0.33,0 0.6,0.27 0.6,0.6s-0.27,0.6 -0.6,0.6h-3c-0.33,0 -0.6,-0.27 -0.6,-0.6S10.17,20.4 10.5,20.4z";
+        }
+        else
+        {
+            // Rounded laptop/computer
+            pathData = "M20,18c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2H4C2.9,4 2,4.9 2,6v10c0,1.1 0.9,2 2,2H1c-0.55,0 -1,0.45 -1,1s0.45,1 1,1h22c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1H20zM4,6h16v10H4V6z";
+        }
+
+        var tintColor = connected
+            ? Windows.UI.Color.FromArgb(0xFF, 0x34, 0xC7, 0x59)
+            : Windows.UI.Color.FromArgb(0xB8, 0xEC, 0xEE, 0xF5);
+        var bgColor = connected
+            ? Windows.UI.Color.FromArgb(0x28, 0x34, 0xC7, 0x59)
+            : Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF);
+
+        var path = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), pathData),
+            Fill = new SolidColorBrush(tintColor)
+        };
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        canvas.Children.Add(path);
+        var viewbox = new Viewbox
+        {
+            Width = 22,
+            Height = 22,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = canvas
+        };
+
+        return new Border
+        {
+            Width = 42,
+            Height = 42,
+            CornerRadius = new CornerRadius(11),
+            Background = new SolidColorBrush(bgColor),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = viewbox
         };
     }
 
