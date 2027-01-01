@@ -87,6 +87,7 @@ enum class AppTab(val label: String, val topTitle: String) {
 enum class SettingsSubPage(val topTitle: String) {
     NONE(""),
     THEME("主题设置"),
+    CONNLOG("连接记录"),
     ABOUT("关于")
 }
 
@@ -189,7 +190,6 @@ fun PhoneSyncApp(
 ) {
     var showMkdir by remember { mutableStateOf(false) }
     var showUnpairConfirm by remember { mutableStateOf(false) }
-    var showConnLog by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
@@ -277,6 +277,10 @@ fun PhoneSyncApp(
                         onEnableBlurChange = onEnableBlurChange,
                         floatingNavBar = floatingNavBar,
                         onFloatingNavBarChange = onFloatingNavBarChange,
+                        onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
+                    )
+                    "SUB_CONNLOG" -> ConnLogScreen(
+                        enableBlur = enableBlur,
                         onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
                     )
                     "SUB_ABOUT" -> AboutScreen(
@@ -378,7 +382,7 @@ fun PhoneSyncApp(
                         onOpenThemeSettings = { onSetSettingsSubPage(SettingsSubPage.THEME) },
                         onOpenAbout = { onSetSettingsSubPage(SettingsSubPage.ABOUT) },
                         onWidgetHint = onWidgetHint,
-                        onOpenConnLog = { showConnLog = true }
+                        onOpenConnLog = { onSetSettingsSubPage(SettingsSubPage.CONNLOG) }
                     )
                 }
             }
@@ -553,31 +557,6 @@ fun PhoneSyncApp(
                         },
                         modifier = Modifier.weight(1f)
                     )
-                }
-            }
-        }
-
-        // Connection log dialog
-        OverlayDialog(
-            show = showConnLog,
-            title = "连接记录",
-            summary = "最近 30 条与电脑的连接事件（时间取手机本地时间）",
-            onDismissRequest = { showConnLog = false }
-        ) {
-            val lines = remember(showConnLog) {
-                if (showConnLog) com.hx.phonesync.DebugLog.tail(context, "Conn", 30) else emptyList()
-            }
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (lines.isEmpty()) {
-                    Text(text = "暂无记录", fontSize = 13.sp)
-                } else {
-                    lines.forEach { line ->
-                        Text(
-                            text = line.removePrefix("[").replaceFirst("] ", "  "),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
-                    }
                 }
             }
         }
