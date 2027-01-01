@@ -284,7 +284,7 @@
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                 VerticalAlignment="Center" />
                                             <TextBlock
-                                                Text="{x:Bind MetaText}"
+                                                Text="{x:Bind MetaText, Mode=OneWay}"
                                                 Style="{StaticResource CaptionTextBlockStyle}"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                 VerticalAlignment="Center" />

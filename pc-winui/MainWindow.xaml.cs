@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
@@ -15,11 +16,14 @@ using WinRT.Interop;
 
 namespace PhoneSync;
 
-public sealed class ClipboardItemVm
+public sealed class ClipboardItemVm : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     public long ID { get; init; }
     public bool IsPhone { get; init; }
     public bool ShowSource { get; init; } = true;
+    public long UpdatedAt { get; init; }
     public string Mime { get; init; } = "text/plain";
     public string Text { get; init; } = "";
     public long SizeBytes { get; init; }
@@ -45,7 +49,21 @@ public sealed class ClipboardItemVm
     public Brush PinForeground => Pinned
         ? (Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var a) && a is Brush ab ? ab : new SolidColorBrush(Colors.LightSkyBlue))
         : (Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out var s) && s is Brush sb ? sb : new SolidColorBrush(Colors.Gray));
-    public string MetaText { get; init; } = "";
+
+    private string _metaText = "";
+    public string MetaText
+    {
+        get => _metaText;
+        init => _metaText = value;
+    }
+
+    public void UpdateMeta(string metaText)
+    {
+        if (string.Equals(_metaText, metaText, StringComparison.Ordinal)) return;
+        _metaText = metaText;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MetaText)));
+    }
+
     public Visibility PinnedVisibility => Pinned ? Visibility.Visible : Visibility.Collapsed;
 
     private static string FormatSize(long bytes)
@@ -230,6 +248,7 @@ public sealed partial class MainWindow : Window
 
     private async void ShowPopover()
     {
+        RefreshItemTimes();
         PositionAboveTray();
         _lastShownMs = NowMs();
         _isVisible = true;
@@ -522,34 +541,51 @@ public sealed partial class MainWindow : Window
         {
             var q = Uri.EscapeDataString(SearchBox.Text?.Trim() ?? "");
             var list = await _http.GetFromJsonAsync<List<ClipboardItemDto>>($"/api/clipboard?q={q}&source={_filterSource}&limit=80") ?? [];
-            // Only touch ListView when content actually changed (eliminates 2s flicker & scroll reset).
-            var sig = $"{_filterSource}|{q}|" + string.Join(",", list.Select(x => $"{x.ID}:{(x.Pinned ? 1 : 0)}:{x.UpdatedAt}"));
+            // Only rebuild ListView when items/state actually changed (eliminates 2s flicker & scroll reset).
+            var sig = $"{_filterSource}|{q}|" + string.Join(",", list.Select(x => $"{x.ID}:{(x.IsPhone ? 1 : 0)}:{(x.Pinned ? 1 : 0)}:{(x.Available ? 1 : 0)}:{x.UpdatedAt}"));
             if (sig == _lastListSig)
+            {
+                RefreshItemTimes();
                 return;
+            }
             _lastListSig = sig;
 
             _items.Clear();
             bool showSource = _filterSource == "all";
             foreach (var it in list)
             {
-                var timeStr = FormatTime(it.UpdatedAt);
                 _items.Add(new ClipboardItemVm
                 {
                     ID = it.ID,
                     IsPhone = it.IsPhone,
                     ShowSource = showSource,
+                    UpdatedAt = it.UpdatedAt,
                     Mime = string.IsNullOrEmpty(it.Mime) ? "text/plain" : it.Mime,
                     Text = it.Text,
                     SizeBytes = it.SizeBytes,
                     Available = it.Available,
                     Pinned = it.Pinned,
-                    MetaText = showSource ? $"{(it.IsPhone ? "手机" : "电脑")} · {timeStr}" : timeStr
+                    MetaText = BuildMetaText(it.IsPhone, showSource, it.UpdatedAt)
                 });
             }
             EmptyText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             EmptyText.Text = string.IsNullOrWhiteSpace(SearchBox.Text) ? "暂无剪贴板记录" : "没有匹配内容";
         }
         catch { }
+    }
+
+    private void RefreshItemTimes()
+    {
+        foreach (var vm in _items)
+        {
+            vm.UpdateMeta(BuildMetaText(vm.IsPhone, vm.ShowSource, vm.UpdatedAt));
+        }
+    }
+
+    private static string BuildMetaText(bool isPhone, bool showSource, long updatedAt)
+    {
+        var timeStr = FormatTime(updatedAt);
+        return showSource ? $"{(isPhone ? "手机" : "电脑")} · {timeStr}" : timeStr;
     }
 
     private void ShowSettings(bool show)
