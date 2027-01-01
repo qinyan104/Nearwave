@@ -375,7 +375,7 @@ public sealed partial class MainWindow : Window
             var s = await _http.GetFromJsonAsync<StatusDto>("/api/status");
             if (s is null) return;
 
-            DeviceNameText.Text = s.PeerConnected ? (string.IsNullOrWhiteSpace(s.PeerName) ? "Redmi K60" : s.PeerName) : "PhoneSync";
+            DeviceNameText.Text = s.PeerConnected ? FriendlyDeviceName(s.PeerName, s.PeerName) : "PhoneSync";
             ProtocolText.Text = s.PeerConnected ? "mTLS 1.3" : "离线";
             MountDriveLabel.Text = s.MountDrive;
 
@@ -464,44 +464,29 @@ public sealed partial class MainWindow : Window
 
                 var badgeHost = new Grid
                 {
-                    Width = 38,
-                    Height = 38,
+                    Width = 46,
+                    Height = 46,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                var badgeBg = new Border
-                {
-                    Width = 36,
-                    Height = 36,
-                    CornerRadius = new CornerRadius(10),
-                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Child = new FontIcon
-                    {
-                        Glyph = DeviceGlyph(d.Platform),
-                        FontSize = 16,
-                        Foreground = GetThemeBrush(d.Connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    }
-                };
+                var deviceImg = CreateDeviceVisual(d.Platform, d.Connected);
                 var statusDot = new Microsoft.UI.Xaml.Shapes.Ellipse
                 {
-                    Width = 10,
-                    Height = 10,
+                    Width = 11,
+                    Height = 11,
                     Fill = d.Connected ? GetThemeBrush("SystemFillColorSuccessBrush") : GetThemeBrush("SystemFillColorNeutralBrush"),
                     Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x2B, 0x2B, 0x2B)),
                     StrokeThickness = 2,
                     HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Bottom
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 1, 1)
                 };
-                badgeHost.Children.Add(badgeBg);
+                badgeHost.Children.Add(deviceImg);
                 badgeHost.Children.Add(statusDot);
 
                 var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 infoStack.Children.Add(new TextBlock
                 {
-                    Text = string.IsNullOrWhiteSpace(d.DeviceName) ? d.DeviceID : d.DeviceName,
+                    Text = FriendlyDeviceName(d.DeviceName, d.DeviceID),
                     Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
                     FontSize = 13,
                     TextTrimming = TextTrimming.CharacterEllipsis
@@ -567,6 +552,60 @@ public sealed partial class MainWindow : Window
             }
         }
         catch { }
+    }
+
+    private FrameworkElement CreateDeviceVisual(string? platform, bool connected)
+    {
+        var p = (platform ?? "").Trim().ToLowerInvariant();
+        string? assetName = null;
+        if (p.Contains("android") || p.Contains("ios") || p.Contains("phone") || p.Contains("mobile"))
+            assetName = "device_phone_qingxue.png";
+        else if (!p.Contains("ipad") && !p.Contains("tablet") && !p.Contains("pad"))
+            assetName = "device_laptop.png";
+
+        if (assetName is not null)
+        {
+            var path = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", assetName);
+            if (System.IO.File.Exists(path))
+            {
+                return new Image
+                {
+                    Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path)),
+                    Width = 44,
+                    Height = 44,
+                    Stretch = Stretch.Uniform,
+                    Opacity = connected ? 1.0 : 0.72,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+            }
+        }
+
+        return new Border
+        {
+            Width = 38,
+            Height = 38,
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = DeviceGlyph(platform),
+                FontSize = 16,
+                Foreground = GetThemeBrush(connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+    }
+
+    private static string FriendlyDeviceName(string? rawName, string fallback)
+    {
+        var name = (rawName ?? "").Trim();
+        if (string.IsNullOrEmpty(name)) return string.IsNullOrWhiteSpace(fallback) ? "Redmi K60" : fallback;
+        if (name.Contains("23013RK75C", StringComparison.OrdinalIgnoreCase)) return "Redmi K60";
+        return name;
     }
 
     private static string DeviceGlyph(string? platform)
