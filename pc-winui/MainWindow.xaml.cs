@@ -118,6 +118,9 @@ public sealed partial class MainWindow : Window
     private string _lastListSig = "";
     private string _lastPairUri = "";
     private string _lastDevicesSig = "";
+    private byte[]? _peerWallpaperBytes;
+    private int _peerWallpaperVer;
+    private long _lastPeerWpFetchMs;
     private long _lastShownMs;
     private long _lastBlurMs;
     private int? _lastTrayX;
@@ -424,6 +427,7 @@ public sealed partial class MainWindow : Window
             if (_isSettings)
             {
                 await RefreshDevicesAsync();
+                _ = RefreshPeerWallpaperAsync();
             }
         }
         catch { }
@@ -464,8 +468,8 @@ public sealed partial class MainWindow : Window
 
                 var badgeHost = new Grid
                 {
-                    Width = 46,
-                    Height = 46,
+                    Width = 42,
+                    Height = 52,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 var deviceImg = CreateDeviceVisual(d.Platform, d.Connected);
@@ -554,25 +558,100 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
+    private async Task RefreshPeerWallpaperAsync()
+    {
+        var now = NowMs();
+        if (_peerWallpaperBytes is not null && now - _lastPeerWpFetchMs < 30_000) return;
+        if (now - _lastPeerWpFetchMs < 5_000) return;
+        _lastPeerWpFetchMs = now;
+        try
+        {
+            using var resp = await _http.GetAsync("/api/wallpaper/peer");
+            if (!resp.IsSuccessStatusCode) return;
+            var bytes = await resp.Content.ReadAsByteArrayAsync();
+            if (bytes.Length == 0) return;
+            bool changed = _peerWallpaperBytes is null || !_peerWallpaperBytes.AsSpan().SequenceEqual(bytes);
+            if (!changed) return;
+            _peerWallpaperBytes = bytes;
+            _peerWallpaperVer++;
+            _lastDevicesSig = "";
+            await RefreshDevicesAsync();
+        }
+        catch { }
+    }
+
     private FrameworkElement CreateDeviceVisual(string? platform, bool connected)
     {
         var p = (platform ?? "").Trim().ToLowerInvariant();
-        string? assetName = null;
         if (p.Contains("android") || p.Contains("ios") || p.Contains("phone") || p.Contains("mobile"))
-            assetName = "device_phone_qingxue.png";
-        else if (!p.Contains("ipad") && !p.Contains("tablet") && !p.Contains("pad"))
-            assetName = "device_laptop.png";
-
-        if (assetName is not null)
         {
-            var path = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", assetName);
+            var outer = new Border
+            {
+                Width = 30,
+                Height = 50,
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x1A, 0x1D, 0x22)),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xE6, 0xEA, 0xF0)),
+                BorderThickness = new Thickness(1.5),
+                Padding = new Thickness(1.5),
+                Opacity = connected ? 1.0 : 0.78,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var screen = new Grid();
+            var screenClip = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Background = new LinearGradientBrush
+                {
+                    StartPoint = new Windows.Foundation.Point(0, 0),
+                    EndPoint = new Windows.Foundation.Point(1, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xD9, 0xEE, 0xFF), Offset = 0 },
+                        new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xF3, 0xF6, 0xFB), Offset = 0.5 },
+                        new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xE7, 0xE2, 0xFB), Offset = 1 }
+                    }
+                }
+            };
+
+            if (_peerWallpaperBytes is { Length: > 0 })
+            {
+                var wpImg = new Image
+                {
+                    Stretch = Stretch.UniformToFill,
+                    Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(
+                        new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}"))
+                };
+                screenClip.Child = wpImg;
+            }
+
+            screen.Children.Add(screenClip);
+            screen.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 3,
+                Height = 3,
+                Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x16, 0x18, 0x1C)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+
+            outer.Child = screen;
+            return outer;
+        }
+
+        if (!p.Contains("ipad") && !p.Contains("tablet") && !p.Contains("pad"))
+        {
+            var path = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "device_laptop.png");
             if (System.IO.File.Exists(path))
             {
                 return new Image
                 {
                     Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path)),
-                    Width = 44,
-                    Height = 44,
+                    Width = 42,
+                    Height = 42,
                     Stretch = Stretch.Uniform,
                     Opacity = connected ? 1.0 : 0.72,
                     HorizontalAlignment = HorizontalAlignment.Center,
