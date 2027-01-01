@@ -352,14 +352,21 @@
                         BorderThickness="1"
                         CornerRadius="8"
                         Padding="16">
-                        <StackPanel Spacing="8">
-                            <!-- Shown when already paired/connected -->
+                        <StackPanel Spacing="10">
+                            <!-- Compact header: paired devices title + bind button (avoids repeating the device name) -->
                             <Grid x:Name="ConnectedCardRow" Visibility="Collapsed">
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock x:Name="ConnectedTitleText" Text="已连接设备" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Text="已完成 mTLS 1.3 双向认证" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </StackPanel>
-                                <Button x:Name="ShowPairBtn" Content="绑定新设备" HorizontalAlignment="Right" VerticalAlignment="Center" Click="ShowPairBtn_Click" />
+                                <TextBlock
+                                    Text="已配对设备"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    VerticalAlignment="Center" />
+                                <Button
+                                    x:Name="ShowPairBtn"
+                                    Content="绑定新设备"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    Padding="10,4"
+                                    FontSize="12"
+                                    Click="ShowPairBtn_Click" />
                             </Grid>
 
                             <!-- Pairing code section (auto-shown when offline or after clicking 绑定新设备) -->
@@ -414,9 +421,12 @@
                                 </Grid>
                             </StackPanel>
 
-                            <Border Height="1" Background="#16FFFFFF" Margin="0,2" />
                             <StackPanel Spacing="6">
-                                <TextBlock Text="已配对设备" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock
+                                    x:Name="PairedDevicesLabel"
+                                    Text="已配对设备"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <StackPanel x:Name="PairedDevicesList" Spacing="8" />
                                 <TextBlock
                                     x:Name="NoPairedDevicesText"

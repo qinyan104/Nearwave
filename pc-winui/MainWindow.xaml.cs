@@ -396,9 +396,8 @@ public sealed partial class MainWindow : Window
             FingerprintSummaryText.Text = string.IsNullOrWhiteSpace(_fullFingerprint)
                 ? "-"
                 : (_fullFingerprint.Length > 14 ? $"{_fullFingerprint[..14]}…" : _fullFingerprint);
-            var peerLabel = string.IsNullOrWhiteSpace(s.PeerName) ? "Redmi K60" : s.PeerName;
-            ConnectedTitleText.Text = $"已连接 · {peerLabel}";
             ConnectedCardRow.Visibility = s.PeerConnected ? Visibility.Visible : Visibility.Collapsed;
+            PairedDevicesLabel.Visibility = s.PeerConnected ? Visibility.Collapsed : Visibility.Visible;
             var showPair = !s.PeerConnected || _showPairWhenConnected;
             PairCodeSection.Visibility = showPair ? Visibility.Visible : Visibility.Collapsed;
             ShowPairBtn.Content = _showPairWhenConnected ? "收起" : "绑定新设备";
@@ -474,18 +473,14 @@ public sealed partial class MainWindow : Window
                     Width = 36,
                     Height = 36,
                     CornerRadius = new CornerRadius(10),
-                    Background = new SolidColorBrush(d.Connected
-                        ? Windows.UI.Color.FromArgb(0x22, 0x34, 0xC7, 0x59)
-                        : Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
                     HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Top,
                     Child = new FontIcon
                     {
                         Glyph = DeviceGlyph(d.Platform),
                         FontSize = 16,
-                        Foreground = d.Connected
-                            ? GetThemeBrush("SystemFillColorSuccessBrush")
-                            : GetThemeBrush("TextFillColorSecondaryBrush"),
+                        Foreground = GetThemeBrush(d.Connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center
                     }
