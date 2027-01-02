@@ -121,8 +121,9 @@ func (p *PhoneFS) getClient() (string, *http.Client, error) {
 	tr := &http.Transport{
 		TLSClientConfig:       tlsCfg,
 		DialContext:           (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
-		MaxIdleConnsPerHost:   24,
-		MaxConnsPerHost:       24,
+		MaxIdleConnsPerHost:   10,
+		MaxConnsPerHost:       12,
+		IdleConnTimeout:       12 * time.Second,
 		ReadBufferSize:        1024 * 1024,
 		WriteBufferSize:       1024 * 1024,
 		ResponseHeaderTimeout: 60 * time.Second,
@@ -542,7 +543,9 @@ func newParallelReader(client *http.Client, url string, startOff, fileSize int64
 }
 
 func (pr *parallelReader) fetchRange(start, end int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(pr.ctx, http.MethodGet, pr.url, nil)
+	chunkCtx, cancel := context.WithTimeout(pr.ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(chunkCtx, http.MethodGet, pr.url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -728,7 +731,9 @@ func (w *remoteWriteFile) uploadChunk(offset int64, chunk []byte) error {
 	}
 	u := fmt.Sprintf("https://%s:%d/api/v1/fs/chunk?path=%s&offset=%d",
 		ip, config.FilePort, url.QueryEscape(w.rel), offset)
-	req, err := http.NewRequestWithContext(w.ctx, http.MethodPut, u, bytes.NewReader(chunk))
+	chunkCtx, cancel := context.WithTimeout(w.ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(chunkCtx, http.MethodPut, u, bytes.NewReader(chunk))
 	if err != nil {
 		return err
 	}

@@ -22,7 +22,7 @@ import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLServerSocket
@@ -39,13 +39,15 @@ class PhoneFileServer(
     private val identityManager: DeviceIdentityManager,
     private val localIdentity: LocalIdentity
 ) {
+    // SynchronousQueue ensures every accepted socket gets a worker immediately (up to 64)
+    // instead of starving behind keep-alive sockets in a bounded LinkedBlockingQueue!
     private val executor = ThreadPoolExecutor(
-        12,
-        32,
+        8,
+        64,
         30L,
         TimeUnit.SECONDS,
-        LinkedBlockingQueue(256),
-        ThreadPoolExecutor.CallerRunsPolicy()
+        SynchronousQueue(),
+        ThreadPoolExecutor.AbortPolicy()
     )
     private val lifecycleLock = Any()
     private val activeSockets = CopyOnWriteArraySet<SSLSocket>()
@@ -53,6 +55,7 @@ class PhoneFileServer(
     @Volatile
     private var running = false
     private var serverSocket: SSLServerSocket? = null
+    private var acceptThread: Thread? = null
     private val storageRoot: File by lazy { Environment.getExternalStorageDirectory().canonicalFile }
     private val bufSize = 512 * 1024
 
@@ -74,18 +77,26 @@ class PhoneFileServer(
                 serverSocket = ss
                 running = true
 
-                executor.execute {
+                acceptThread = Thread({
                     while (running && serverSocket === ss) {
                         val sock = runCatching { ss.accept() as SSLSocket }.getOrNull() ?: break
                         activeSockets.add(sock)
-                        executor.execute {
-                            try {
-                                handleSocket(sock)
-                            } finally {
-                                activeSockets.remove(sock)
+                        try {
+                            executor.execute {
+                                try {
+                                    handleSocket(sock)
+                                } finally {
+                                    activeSockets.remove(sock)
+                                }
                             }
+                        } catch (_: Exception) {
+                            activeSockets.remove(sock)
+                            runCatching { sock.close() }
                         }
                     }
+                }, "PhoneFileServer-Accept").apply {
+                    isDaemon = true
+                    start()
                 }
             }
         }
@@ -117,7 +128,6 @@ class PhoneFileServer(
         // Clients (Explorer / rclone / video players) routinely abort Range reads on seek/preview;
         // never let a normal client disconnect crash the whole app process.
         runCatching {
-            sock.soTimeout = 120_000
             runCatching { sock.tcpNoDelay = true }
             runCatching { sock.sendBufferSize = 2 * 1024 * 1024 }
             runCatching { sock.receiveBufferSize = 2 * 1024 * 1024 }
@@ -126,6 +136,8 @@ class PhoneFileServer(
                 val out = BufferedOutputStream(it.outputStream, bufSize)
 
                 while (running) {
+                    // Short idle keep-alive timeout so abandoned sockets release threads promptly.
+                    it.soTimeout = 15_000
                     val requestLine = readAsciiLine(ins) ?: break
                     val parts = requestLine.split(" ")
                     if (parts.size < 2) break
@@ -147,6 +159,9 @@ class PhoneFileServer(
                                 connectionHeader = line.substringAfter(":").trim().lowercase()
                         }
                     }
+
+                    // Generous active transfer timeout once a request is being processed.
+                    it.soTimeout = 60_000
 
                     val keepAlive = connectionHeader != "close"
                     val pathOnly = target.substringBefore("?")
