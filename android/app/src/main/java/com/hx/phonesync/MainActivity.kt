@@ -142,7 +142,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    selectedTab == AppTab.SETTINGS && settingsSubPage != SettingsSubPage.NONE -> {
+                    settingsSubPage != SettingsSubPage.NONE -> {
                         settingsSubPage = SettingsSubPage.NONE
                     }
                     selectedTab == AppTab.FILES && currentPath.isNotEmpty() -> {
@@ -168,13 +168,15 @@ class MainActivity : AppCompatActivity() {
                 if (connState.isOnline) {
                     refreshPcNameIfNeeded()
                     syncWallpapersIfNeeded()
-                    if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
+                    if (selectedTab == AppTab.HOME || selectedTab == AppTab.CLIPBOARD) loadClipboard()
                     if (selectedTab == AppTab.FILES) loadFiles(currentPath)
+                } else if (selectedTab == AppTab.HOME) {
+                    loadClipboard()
                 }
             }
             LaunchedEffect(clipRev) {
                 cacheCount = runCatching { clipStore.pendingCount() }.getOrDefault(0)
-                if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
+                if (selectedTab == AppTab.HOME || selectedTab == AppTab.CLIPBOARD) loadClipboard()
             }
             PhoneSyncApp(
                 selectedTab = selectedTab,
@@ -326,7 +328,7 @@ class MainActivity : AppCompatActivity() {
         }
         catchupClipboardOnForeground()
         maybeAutoConnectOnForeground()
-        if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
+        if (selectedTab == AppTab.HOME || selectedTab == AppTab.CLIPBOARD) loadClipboard()
     }
 
     /**

@@ -23,22 +23,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -56,15 +50,22 @@ import com.journeyapps.barcodescanner.ScanOptions
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Clipboard
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.FolderFill
+import top.yukonga.miuix.kmp.icon.symbol.Home
+import top.yukonga.miuix.kmp.icon.symbol.HomeFill
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.SettingsFill
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -92,31 +93,8 @@ enum class SettingsSubPage(val topTitle: String) {
     ABOUT("关于")
 }
 
-@Composable
-internal fun MiuixIconBadge(
-    icon: ImageVector,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    size: Int = 34
-) {
-    Box(
-        modifier = modifier
-            .size(size.dp)
-            .squircleClip((size * 0.28f).dp)
-            .background(tint.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size((size * 0.56f).dp)
-        )
-    }
-}
-
 /**
- * Outer shell modeled directly after tiann/KernelSU:
+ * Outer shell modeled directly after HyperOS / MIUIX architecture:
  * Each tab owns its own Scaffold + MiuixScrollBehavior + GlassTopAppBar + layerBackdrop.
  * Bottom bar sits cleanly as an overlay at the bottom edge.
  */
@@ -241,16 +219,20 @@ fun PhoneSyncApp(
         )
     }
 
-    val inSubPage = selectedTab == AppTab.SETTINGS && settingsSubPage != SettingsSubPage.NONE
+    val inSubPage = settingsSubPage != SettingsSubPage.NONE
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomInnerPadding = navInset + if (floatingNavBar) 88.dp else 72.dp
+    val stateHolder = rememberSaveableStateHolder()
 
-    val navItems = listOf(
-        AppTab.HOME to Icons.Rounded.Dashboard,
-        AppTab.CLIPBOARD to Icons.Rounded.ContentPaste,
-        AppTab.FILES to Icons.Rounded.Folder,
-        AppTab.SETTINGS to Icons.Rounded.Settings
-    )
+    val navIcons = remember {
+        mapOf(
+            AppTab.HOME to (MiuixIcons.Symbol.Home.toImageVector() to MiuixIcons.Symbol.HomeFill.toImageVector()),
+            AppTab.CLIPBOARD to (MiuixIcons.Symbol.Clipboard.toImageVector() to MiuixIcons.Symbol.Clipboard.toImageVector()),
+            AppTab.FILES to (MiuixIcons.Symbol.Folder.toImageVector() to MiuixIcons.Symbol.FolderFill.toImageVector()),
+            AppTab.SETTINGS to (MiuixIcons.Symbol.Settings.toImageVector() to MiuixIcons.Symbol.SettingsFill.toImageVector())
+        )
+    }
+    val navTabs = listOf(AppTab.HOME, AppTab.CLIPBOARD, AppTab.FILES, AppTab.SETTINGS)
 
     MiuixTheme(controller = themeController) {
         LaunchedEffect(isDark) {
@@ -265,126 +247,139 @@ fun PhoneSyncApp(
             val routeKey = if (inSubPage) "SUB_${settingsSubPage.name}" else selectedTab.name
             Crossfade(
                 targetState = routeKey,
-                animationSpec = tween(180),
+                animationSpec = tween(140),
                 label = "miuix_route_fade"
             ) { key ->
-                when (key) {
-                    "SUB_THEME" -> ThemeSettingsScreen(
-                        colorMode = colorMode,
-                        onColorModeChange = onColorModeChange,
-                        enableMonet = enableMonet,
-                        onEnableMonetChange = onEnableMonetChange,
-                        enableBlur = enableBlur,
-                        onEnableBlurChange = onEnableBlurChange,
-                        floatingNavBar = floatingNavBar,
-                        onFloatingNavBarChange = onFloatingNavBarChange,
-                        onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
-                    )
-                    "SUB_CONNLOG" -> ConnLogScreen(
-                        enableBlur = enableBlur,
-                        onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
-                    )
-                    "SUB_ABOUT" -> AboutScreen(
-                        enableBlur = enableBlur,
-                        deviceId = deviceId,
-                        fingerprint = fingerprint,
-                        onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
-                    )
-                    AppTab.HOME.name -> HomeScreen(
-                        enableBlur = enableBlur,
-                        bottomInnerPadding = bottomInnerPadding,
-                        connState = connState,
-                        pcIp = pcIp,
-                        pcName = pcName,
-                        pcWallpaper = pcWallpaper,
-                        cacheCount = cacheCount,
-                        a11yEnabled = a11yEnabled,
-                        a11yReady = a11yReady,
-                        overlayReady = overlayReady,
-                        onPushNow = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onPushNow()
-                        },
-                        onDisconnect = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDisconnect()
-                        },
-                        onReconnect = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onReconnect()
-                        },
-                        onBatchSync = onBatchSync,
-                        onScanQr = launchQrScan,
-                        onOpenPairDialog = onEditPcIp,
-                        onUnpair = { showUnpairConfirm = true },
-                        onOpenFiles = { onSelectTab(AppTab.FILES) },
-                        onOpenSettings = { onSelectTab(AppTab.SETTINGS) }
-                    )
-                    AppTab.CLIPBOARD.name -> ClipboardScreen(
-                        enableBlur = enableBlur,
-                        bottomInnerPadding = bottomInnerPadding,
-                        items = clipItems,
-                        online = connState.isOnline,
-                        query = clipQuery,
-                        onQueryChange = onClipQueryChange,
-                        filter = clipFilter,
-                        onFilterChange = onClipFilterChange,
-                        isRefreshing = clipRefreshing,
-                        onRefresh = onClipRefresh,
-                        loadThumbBytes = loadThumbBytes,
-                        thumbDir = thumbDir,
-                        onItemTap = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onClipTap(it)
-                        },
-                        onDownload = onClipDownload,
-                        onCopy = onClipCopy,
-                        onTogglePin = onClipPin,
-                        onDelete = onClipDelete
-                    )
-                    AppTab.FILES.name -> FilesScreen(
-                        enableBlur = enableBlur,
-                        bottomInnerPadding = bottomInnerPadding,
-                        online = connState.isOnline,
-                        currentPath = currentPath,
-                        drives = drives,
-                        entries = fsEntries,
-                        errorText = fsError,
-                        isRefreshing = fsRefreshing,
-                        onNavigate = onFsNavigate,
-                        onGoUp = onFsGoUp,
-                        onRefresh = onFsRefresh,
-                        onDownload = onFsDownload,
-                        onUploadClick = onFsUploadClick,
-                        onMkdirClick = { showMkdir = true }
-                    )
-                    else -> SettingsScreen(
-                        enableBlur = enableBlur,
-                        bottomInnerPadding = bottomInnerPadding,
-                        pcIp = pcIp,
-                        a11yEnabled = a11yEnabled,
-                        a11yReady = a11yReady,
-                        overlayReady = overlayReady,
-                        catchupEnabled = catchupEnabled,
-                        onToggleA11y = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleA11y(it)
-                        },
-                        onToggleCatchup = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleCatchup(it)
-                        },
-                        onOpenA11ySettings = onOpenA11ySettings,
-                        onOpenOverlaySettings = onOpenOverlaySettings,
-                        colorMode = colorMode,
-                        onEditPcIp = onEditPcIp,
-                        onUnpair = { showUnpairConfirm = true },
-                        onRequestPermissions = onRequestPermissions,
-                        onOpenThemeSettings = { onSetSettingsSubPage(SettingsSubPage.THEME) },
-                        onOpenAbout = { onSetSettingsSubPage(SettingsSubPage.ABOUT) },
-                        onWidgetHint = onWidgetHint,
-                        onOpenConnLog = { onSetSettingsSubPage(SettingsSubPage.CONNLOG) }
-                    )
+                stateHolder.SaveableStateProvider(key) {
+                    when (key) {
+                        "SUB_THEME" -> ThemeSettingsScreen(
+                            colorMode = colorMode,
+                            onColorModeChange = onColorModeChange,
+                            enableMonet = enableMonet,
+                            onEnableMonetChange = onEnableMonetChange,
+                            enableBlur = enableBlur,
+                            onEnableBlurChange = onEnableBlurChange,
+                            floatingNavBar = floatingNavBar,
+                            onFloatingNavBarChange = onFloatingNavBarChange,
+                            onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
+                        )
+                        "SUB_CONNLOG" -> ConnLogScreen(
+                            enableBlur = enableBlur,
+                            isDark = isDark,
+                            onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
+                        )
+                        "SUB_ABOUT" -> AboutScreen(
+                            enableBlur = enableBlur,
+                            deviceId = deviceId,
+                            fingerprint = fingerprint,
+                            onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
+                        )
+                        AppTab.HOME.name -> HomeScreen(
+                            enableBlur = enableBlur,
+                            isDark = isDark,
+                            bottomInnerPadding = bottomInnerPadding,
+                            connState = connState,
+                            pcIp = pcIp,
+                            pcName = pcName,
+                            pcWallpaper = pcWallpaper,
+                            cacheCount = cacheCount,
+                            recentClips = clipItems,
+                            a11yEnabled = a11yEnabled,
+                            a11yReady = a11yReady,
+                            overlayReady = overlayReady,
+                            onPushNow = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onPushNow()
+                            },
+                            onDisconnect = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDisconnect()
+                            },
+                            onReconnect = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onReconnect()
+                            },
+                            onBatchSync = onBatchSync,
+                            onScanQr = launchQrScan,
+                            onOpenPairDialog = onEditPcIp,
+                            onUnpair = { showUnpairConfirm = true },
+                            onOpenClipboard = { onSelectTab(AppTab.CLIPBOARD) },
+                            onQuickCopyClip = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onClipTap(it)
+                            },
+                            onOpenFiles = { onSelectTab(AppTab.FILES) },
+                            onOpenSettings = { onSelectTab(AppTab.SETTINGS) },
+                            onOpenConnLog = { onSetSettingsSubPage(SettingsSubPage.CONNLOG) }
+                        )
+                        AppTab.CLIPBOARD.name -> ClipboardScreen(
+                            enableBlur = enableBlur,
+                            isDark = isDark,
+                            bottomInnerPadding = bottomInnerPadding,
+                            items = clipItems,
+                            online = connState.isOnline,
+                            query = clipQuery,
+                            onQueryChange = onClipQueryChange,
+                            filter = clipFilter,
+                            onFilterChange = onClipFilterChange,
+                            isRefreshing = clipRefreshing,
+                            onRefresh = onClipRefresh,
+                            loadThumbBytes = loadThumbBytes,
+                            thumbDir = thumbDir,
+                            onItemTap = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onClipTap(it)
+                            },
+                            onDownload = onClipDownload,
+                            onCopy = onClipCopy,
+                            onTogglePin = onClipPin,
+                            onDelete = onClipDelete
+                        )
+                        AppTab.FILES.name -> FilesScreen(
+                            enableBlur = enableBlur,
+                            bottomInnerPadding = bottomInnerPadding,
+                            online = connState.isOnline,
+                            currentPath = currentPath,
+                            drives = drives,
+                            entries = fsEntries,
+                            errorText = fsError,
+                            isRefreshing = fsRefreshing,
+                            onNavigate = onFsNavigate,
+                            onGoUp = onFsGoUp,
+                            onRefresh = onFsRefresh,
+                            onReconnect = onReconnect,
+                            onDownload = onFsDownload,
+                            onUploadClick = onFsUploadClick,
+                            onMkdirClick = { showMkdir = true }
+                        )
+                        else -> SettingsScreen(
+                            enableBlur = enableBlur,
+                            bottomInnerPadding = bottomInnerPadding,
+                            pcIp = pcIp,
+                            a11yEnabled = a11yEnabled,
+                            a11yReady = a11yReady,
+                            overlayReady = overlayReady,
+                            catchupEnabled = catchupEnabled,
+                            onToggleA11y = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleA11y(it)
+                            },
+                            onToggleCatchup = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleCatchup(it)
+                            },
+                            onOpenA11ySettings = onOpenA11ySettings,
+                            onOpenOverlaySettings = onOpenOverlaySettings,
+                            colorMode = colorMode,
+                            onEditPcIp = onEditPcIp,
+                            onUnpair = { showUnpairConfirm = true },
+                            onRequestPermissions = onRequestPermissions,
+                            onOpenThemeSettings = { onSetSettingsSubPage(SettingsSubPage.THEME) },
+                            onOpenAbout = { onSetSettingsSubPage(SettingsSubPage.ABOUT) },
+                            onWidgetHint = onWidgetHint,
+                            onOpenConnLog = { onSetSettingsSubPage(SettingsSubPage.CONNLOG) }
+                        )
+                    }
                 }
             }
 
@@ -392,32 +387,36 @@ fun PhoneSyncApp(
                 Box(modifier = Modifier.align(Alignment.BottomCenter)) {
                     if (floatingNavBar) {
                         FloatingNavigationBar {
-                            navItems.forEach { (tab, icon) ->
+                            navTabs.forEach { tab ->
+                                val selected = selectedTab == tab
+                                val (idleIcon, activeIcon) = navIcons.getValue(tab)
                                 FloatingNavigationBarItem(
-                                    selected = selectedTab == tab,
+                                    selected = selected,
                                     onClick = {
-                                        if (selectedTab != tab) {
+                                        if (!selected) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSelectTab(tab)
                                         }
                                     },
-                                    icon = icon,
+                                    icon = if (selected) activeIcon else idleIcon,
                                     label = tab.label
                                 )
                             }
                         }
                     } else {
                         NavigationBar {
-                            navItems.forEach { (tab, icon) ->
+                            navTabs.forEach { tab ->
+                                val selected = selectedTab == tab
+                                val (idleIcon, activeIcon) = navIcons.getValue(tab)
                                 NavigationBarItem(
-                                    selected = selectedTab == tab,
+                                    selected = selected,
                                     onClick = {
-                                        if (selectedTab != tab) {
+                                        if (!selected) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSelectTab(tab)
                                         }
                                     },
-                                    icon = icon,
+                                    icon = if (selected) activeIcon else idleIcon,
                                     label = tab.label
                                 )
                             }
