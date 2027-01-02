@@ -57,6 +57,7 @@ import com.hx.phonesync.sync.ConnectionSnapshot
 import com.hx.phonesync.sync.PcDrive
 import com.hx.phonesync.sync.PcFsEntry
 import com.hx.phonesync.sync.RemoteClipboardEntry
+import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -201,6 +202,8 @@ fun PhoneSyncApp(
             .setPrompt("扫描电脑托盘面板中的配对二维码")
             .setBeepEnabled(false)
             .setOrientationLocked(true)
+            // Support both classic dark-on-light and frosted white-on-dark glass QR codes
+            .addExtra(Intents.Scan.SCAN_TYPE, Intents.Scan.MIXED_SCAN)
         qrLauncher.launch(opts)
     }
 

@@ -400,7 +400,15 @@ func NewLocalHandler(
 			return
 		}
 		uri := BuildPairURI(ips[0], DefaultPairPort, pairCode, id.Fingerprint)
-		pngBytes, err := EncodePairQRPNG(uri, 256)
+		var (
+			pngBytes []byte
+			err      error
+		)
+		if strings.EqualFold(r.URL.Query().Get("style"), "glass") {
+			pngBytes, err = EncodePairQRGlassPNG(uri, 256)
+		} else {
+			pngBytes, err = EncodePairQRPNG(uri, 256)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

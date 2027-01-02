@@ -499,7 +499,7 @@ public sealed partial class MainWindow : Window
             if (showPair && !string.IsNullOrWhiteSpace(s.PairURI) && s.PairURI != _lastPairUri)
             {
                 _lastPairUri = s.PairURI;
-                var qrUri = $"{App.ApiBase}/api/pair/qr.png?t={NowMs()}";
+                var qrUri = $"{App.ApiBase}/api/pair/qr.png?style=glass&t={NowMs()}";
                 PairQrImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(qrUri))
                 {
                     CreateOptions = Microsoft.UI.Xaml.Media.Imaging.BitmapCreateOptions.IgnoreImageCache
@@ -781,21 +781,26 @@ public sealed partial class MainWindow : Window
             screenFallback.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x16, 0x18, 0x1E), Offset = 1.0 });
         }
 
-        var screenGrid = new Grid { Width = 30, Height = 58 };
+        // Edge-to-edge miniature phone frame (34x62) with zero inner black bezel gap
+        var screenGrid = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
         if (hasPeerWallpaper)
         {
             var wpBmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
             {
-                DecodePixelWidth = 96,
+                DecodePixelWidth = 128,
                 UriSource = new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}")
             };
             screenGrid.Children.Add(new Image
             {
                 Source = wpBmp,
-                Width = 30,
-                Height = 58,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
                 Stretch = Stretch.UniformToFill,
-                Opacity = online ? 0.96 : 0.32
+                Opacity = online ? 0.96 : 0.34
             });
         }
         // Subtle punch-hole camera dot + gesture bar for authentic smartphone silhouette
@@ -803,44 +808,34 @@ public sealed partial class MainWindow : Window
         {
             Width = 3,
             Height = 3,
-            Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0xCC, 0x00, 0x00, 0x00)),
+            Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0xB8, 0x00, 0x00, 0x00)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 3, 0, 0)
+            Margin = new Thickness(0, 3.5, 0, 0)
         });
         screenGrid.Children.Add(new Border
         {
             Width = 10,
             Height = 1.5,
             CornerRadius = new CornerRadius(1),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(online ? (byte)0xB0 : (byte)0x48, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(online ? (byte)0xB8 : (byte)0x48, 0xFF, 0xFF, 0xFF)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 3)
+            Margin = new Thickness(0, 0, 0, 3.5)
         });
-
-        var screenClip = new Border
-        {
-            Width = 30,
-            Height = 58,
-            CornerRadius = new CornerRadius(5),
-            Background = screenFallback,
-            Child = screenGrid
-        };
 
         return new Border
         {
             Width = 34,
             Height = 62,
             CornerRadius = new CornerRadius(7),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x16, 0x18, 0x1E)),
+            Background = screenFallback,
             BorderBrush = new SolidColorBrush(online
-                ? Windows.UI.Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF)
-                : Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(1),
+                ? Windows.UI.Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1.25),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = screenClip
+            Child = screenGrid
         };
     }
 

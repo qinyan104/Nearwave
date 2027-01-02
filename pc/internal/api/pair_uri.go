@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"image/color"
 	"net"
 	"net/url"
 	"sort"
@@ -134,7 +135,7 @@ func BuildPairURI(ip string, port int, code string, fingerprint string) string {
 	return "nearwave://pair?" + q.Encode()
 }
 
-// EncodePairQRPNG renders a QR code PNG for the given pairing URI.
+// EncodePairQRPNG renders a classic dark-on-light QR code PNG for the given pairing URI.
 func EncodePairQRPNG(uri string, size int) ([]byte, error) {
 	if strings.TrimSpace(uri) == "" {
 		return nil, fmt.Errorf("empty pair uri")
@@ -143,4 +144,23 @@ func EncodePairQRPNG(uri string, size int) ([]byte, error) {
 		size = 256
 	}
 	return qrcode.Encode(uri, qrcode.Medium, size)
+}
+
+// EncodePairQRGlassPNG renders a borderless pure-white QR code on a transparent background
+// for dark translucent glass / Acrylic surfaces (paired with Android MIXED_SCAN decoding).
+func EncodePairQRGlassPNG(uri string, size int) ([]byte, error) {
+	if strings.TrimSpace(uri) == "" {
+		return nil, fmt.Errorf("empty pair uri")
+	}
+	if size <= 0 {
+		size = 256
+	}
+	q, err := qrcode.New(uri, qrcode.Medium)
+	if err != nil {
+		return nil, err
+	}
+	q.DisableBorder = true
+	q.BackgroundColor = color.Transparent
+	q.ForegroundColor = color.NRGBA{R: 255, G: 255, B: 255, A: 242}
+	return q.PNG(size)
 }

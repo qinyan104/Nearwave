@@ -411,14 +411,16 @@
                                 <Border
                                     x:Name="PairQrBorder"
                                     Grid.Column="0"
-                                    Background="White"
-                                    CornerRadius="8"
-                                    Padding="2"
+                                    Background="#4A000000"
+                                    BorderBrush="#22FFFFFF"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="10"
                                     VerticalAlignment="Center">
                                     <Image
                                         x:Name="PairQrImage"
-                                        Width="104"
-                                        Height="104"
+                                        Width="94"
+                                        Height="94"
                                         Stretch="Uniform" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
