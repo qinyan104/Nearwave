@@ -565,29 +565,40 @@ public sealed partial class MainWindow : Window
                 : Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(14, 12, 12, 12)
+            Padding = new Thickness(14, 12, 14, 12)
         };
 
-        var row = new Grid { ColumnSpacing = 13 };
+        var row = new Grid { ColumnSpacing = 14 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        // Left: Crisp miniature portrait phone mockup displaying the real 9:20 phone wallpaper (Phone Link / HyperConnect style)
+        // Left: Pure miniature portrait phone mockup (no opaque corner dot sticker)
         var deviceVisual = BuildDeviceVisual(d.Platform, online, hasPeerWallpaper);
 
-        // Center: Clean 3-line hierarchy (Device Name / Connection Status / Capability Caption)
-        var infoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        // Center: Clean 3-line hierarchy (Device Name / Dot + Calm Status / Crisp Capability Caption)
+        var deviceTitle = FriendlyDeviceName(d.DeviceName, d.DeviceID);
+        var infoStack = new StackPanel { Spacing = 3.5, VerticalAlignment = VerticalAlignment.Center };
         infoStack.Children.Add(new TextBlock
         {
-            Text = FriendlyDeviceName(d.DeviceName, d.DeviceID),
+            Text = deviceTitle,
             Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
             FontSize = 14.5,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
         var lastSeen = d.LastSeenAt > 0 ? FormatTime(d.LastSeenAt) : "";
-        infoStack.Children.Add(new TextBlock
+        var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        statusRow.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Fill = online
+                ? GetThemeBrush("SystemFillColorSuccessBrush")
+                : GetThemeBrush("SystemFillColorNeutralBrush")
+        });
+        statusRow.Children.Add(new TextBlock
         {
             Text = online
                 ? "已连接 · mTLS 1.3"
@@ -595,21 +606,22 @@ public sealed partial class MainWindow : Window
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
             FontSize = 12,
             Foreground = online
-                ? new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F))
+                ? new SolidColorBrush(Windows.UI.Color.FromArgb(0xDC, 0xFF, 0xFF, 0xFF))
                 : GetThemeBrush("TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis
         });
+        infoStack.Children.Add(statusRow);
 
         infoStack.Children.Add(new TextBlock
         {
-            Text = online ? $"{mountDrive}\\ 存储与剪贴板已就绪" : "等待局域网重连",
+            Text = online ? $"{mountDrive}\\ 已挂载 · 双向剪贴板" : "等待局域网重连",
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            FontSize = 11,
-            Foreground = GetThemeBrush("TextFillColorTertiaryBrush"),
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF)),
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
-        // Right: Quiet native Fluent actions (Disconnect when online + "..." MenuFlyout for Drive / Fingerprint / Revoke)
+        // Right: Quiet native Fluent actions (Disconnect when online + Unpair icon with confirmation Flyout)
         var actionsPanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -635,53 +647,63 @@ public sealed partial class MainWindow : Window
             actionsPanel.Children.Add(disconnectBtn);
         }
 
-        var flyout = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
-        if (online)
+        // Native Fluent 2 inline confirmation Flyout for revoking trust (zero redundant menu items, zero accidental clicks)
+        var confirmFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var confirmStack = new StackPanel { Spacing = 8, MaxWidth = 220 };
+        confirmStack.Children.Add(new TextBlock
         {
-            var openDriveItem = new MenuFlyoutItem
-            {
-                Text = $"打开 {mountDrive}\\ 手机存储",
-                Icon = new FontIcon { Glyph = "\uE8B7" }
-            };
-            openDriveItem.Click += OpenMount_Click;
-            flyout.Items.Add(openDriveItem);
-        }
-        if (!string.IsNullOrWhiteSpace(d.Fingerprint))
+            Text = $"解除与 {deviceTitle} 的配对？",
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap
+        });
+        confirmStack.Children.Add(new TextBlock
         {
-            var fpItem = new MenuFlyoutItem
-            {
-                Text = "复制设备指纹",
-                Icon = new FontIcon { Glyph = "\uE8C8" }
-            };
-            var peerFp = d.Fingerprint;
-            fpItem.Click += (_, _) =>
-            {
-                var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                pkg.SetText(peerFp);
-                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-                ShowToast("已复制手机设备指纹");
-            };
-            flyout.Items.Add(fpItem);
-        }
-        if (flyout.Items.Count > 0)
+            Text = "将吊销信任证书并断开同步，之后需重新扫码配对。",
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        var confirmBtns = new StackPanel
         {
-            flyout.Items.Add(new MenuFlyoutSeparator());
-        }
-        var revokeItem = new MenuFlyoutItem
-        {
-            Text = "吊销信任（解除配对）",
-            Tag = d.DeviceID,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x99, 0xA4)),
-            Icon = new FontIcon
-            {
-                Glyph = "\uE74D",
-                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x99, 0xA4))
-            }
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 2, 0, 0)
         };
-        revokeItem.Click += RevokeDevice_Click;
-        flyout.Items.Add(revokeItem);
+        var cancelBtn = new Button
+        {
+            Content = "取消",
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12
+        };
+        cancelBtn.Click += (_, _) => confirmFlyout.Hide();
+        var confirmRevokeBtn = new Button
+        {
+            Content = "确认解除",
+            Tag = d.DeviceID,
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x38, 0xE8, 0x11, 0x23)),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x55, 0xFF, 0x7A, 0x85)),
+            BorderThickness = new Thickness(1),
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xA3, 0xAC))
+        };
+        confirmRevokeBtn.Click += (s, args) =>
+        {
+            confirmFlyout.Hide();
+            RevokeDevice_Click(s, args);
+        };
+        confirmBtns.Children.Add(cancelBtn);
+        confirmBtns.Children.Add(confirmRevokeBtn);
+        confirmStack.Children.Add(confirmBtns);
+        confirmFlyout.Content = confirmStack;
 
-        var moreBtn = new Button
+        var revokeIconBtn = new Button
         {
             Width = 28,
             Height = 28,
@@ -691,14 +713,14 @@ public sealed partial class MainWindow : Window
             BorderThickness = new Thickness(0),
             Content = new FontIcon
             {
-                Glyph = "\uE712",
-                FontSize = 13,
+                Glyph = "\uE74D",
+                FontSize = 12.5,
                 Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
             },
-            Flyout = flyout
+            Flyout = confirmFlyout
         };
-        ToolTipService.SetToolTip(moreBtn, "更多选项（打开磁盘 / 指纹 / 吊销）");
-        actionsPanel.Children.Add(moreBtn);
+        ToolTipService.SetToolTip(revokeIconBtn, "解除配对（吊销信任）");
+        actionsPanel.Children.Add(revokeIconBtn);
 
         Grid.SetColumn(deviceVisual, 0);
         Grid.SetColumn(infoStack, 1);
@@ -725,14 +747,7 @@ public sealed partial class MainWindow : Window
             return CreateRoundedDeviceBadge(platform, online);
         }
 
-        // Fixed-size miniature phone chassis (34x62) with live portrait wallpaper & bottom-right status dot
-        var host = new Grid
-        {
-            Width = 38,
-            Height = 64,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
+        // Fixed-size pure miniature phone chassis (34x62) showing live portrait wallpaper cleanly
         var screenFallback = new LinearGradientBrush
         {
             StartPoint = new Windows.Foundation.Point(0, 0),
@@ -763,7 +778,7 @@ public sealed partial class MainWindow : Window
                 Width = 30,
                 Height = 58,
                 Stretch = Stretch.UniformToFill,
-                Opacity = online ? 0.94 : 0.32
+                Opacity = online ? 0.96 : 0.32
             });
         }
         // Subtle punch-hole camera dot + gesture bar for authentic smartphone silhouette
@@ -796,44 +811,20 @@ public sealed partial class MainWindow : Window
             Child = screenGrid
         };
 
-        var chassis = new Border
+        return new Border
         {
             Width = 34,
             Height = 62,
             CornerRadius = new CornerRadius(7),
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x16, 0x18, 0x1E)),
             BorderBrush = new SolidColorBrush(online
-                ? Windows.UI.Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF)
-                : Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(1.25),
+                ? Windows.UI.Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
             Padding = new Thickness(1),
-            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Child = screenClip
         };
-        host.Children.Add(chassis);
-
-        // Online/offline live status badge dot tucked cleanly at bottom-right of phone frame
-        var badgeRing = new Border
-        {
-            Width = 12,
-            Height = 12,
-            CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x26, 0x26, 0x26)),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 1, 1),
-            Child = new Microsoft.UI.Xaml.Shapes.Ellipse
-            {
-                Width = 8,
-                Height = 8,
-                Fill = online
-                    ? GetThemeBrush("SystemFillColorSuccessBrush")
-                    : GetThemeBrush("SystemFillColorNeutralBrush")
-            }
-        };
-        host.Children.Add(badgeRing);
-        return host;
     }
 
     private async Task RefreshPeerWallpaperAsync()
@@ -1113,6 +1104,8 @@ public sealed partial class MainWindow : Window
         if (!show) _showPairWhenConnected = false;
         MainView.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         SettingsView.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ClearUnpinnedBtn.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        SettingsVersionText.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         var activeBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
         var idleBg = new SolidColorBrush(Colors.Transparent);
         ClipboardBtn.Background = show ? idleBg : activeBg;

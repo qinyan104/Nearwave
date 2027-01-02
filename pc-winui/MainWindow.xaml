@@ -608,7 +608,23 @@
                         <TextBlock x:Name="FootStatusText" Text="实时同步中" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </Button>
-                <Button Content="清空未置顶" HorizontalAlignment="Right" Click="ClearUnpinned_Click" Background="Transparent" BorderThickness="0" Padding="8,4" />
+                <Button
+                    x:Name="ClearUnpinnedBtn"
+                    Content="清空未置顶"
+                    HorizontalAlignment="Right"
+                    Click="ClearUnpinned_Click"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Padding="8,4" />
+                <TextBlock
+                    x:Name="SettingsVersionText"
+                    Text="Nearwave 0.2.3"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Margin="0,0,8,0"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Visibility="Collapsed" />
             </Grid>
 
             <!-- Native Fluent Toast -->
