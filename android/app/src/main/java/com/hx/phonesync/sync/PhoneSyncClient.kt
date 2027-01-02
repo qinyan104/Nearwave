@@ -34,6 +34,9 @@ class PhoneSyncClient(
     private val onStateChange: (ConnectionSnapshot) -> Unit = {},
     private val onPeerManualDisconnect: (pcIp: String) -> Unit = {},
     private val onBatchSyncAck: (inserted: Int, skipped: Int) -> Unit = { _, _ -> },
+    private val onClipboardUpdated: () -> Unit = {},
+    private val onDiscoverPcIp: (() -> String?)? = null,
+    private val onPcIpDiscovered: (String) -> Unit = {},
     /** Connection lifecycle trace (DebugLog), so a silent drop can be dated afterwards. */
     private val onEvent: (String) -> Unit = {}
 ) {
@@ -59,6 +62,9 @@ class PhoneSyncClient(
     private var reconnectRunnable: Runnable? = null
     private var watchdogRunnable: Runnable? = null
     private var netLostProbeRunnable: Runnable? = null
+    private val discoveryExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile
+    private var discoveryAttemptedThisCycle = false
     /** Last time a socket was actually opened — guards against duplicate auto attempts. */
     @Volatile
     private var lastAttemptAt = 0L
@@ -146,6 +152,7 @@ class PhoneSyncClient(
         wantConnected.set(true)
         failCount = 0
         backoffMs = 2000L
+        discoveryAttemptedThisCycle = false
         onEvent("connect ip=$newIp trigger=$trigger")
         openSocket()
     }
@@ -251,6 +258,7 @@ class PhoneSyncClient(
                 connected.set(true)
                 failCount = 0
                 backoffMs = 2000L
+                discoveryAttemptedThisCycle = false
                 lastActivityAt = System.currentTimeMillis()
                 startWatchdog(ws)
                 Log.i("PhoneSync", "mTLS WS connected to $ip")
@@ -282,6 +290,9 @@ class PhoneSyncClient(
                             val skip = ack.optInt("skipped_dup", 0)
                             onBatchSyncAck(ins, skip)
                         }
+                        "clipboard_updated" -> {
+                            onClipboardUpdated()
+                        }
                         "clipboard" -> {
                             val payload = json.optJSONObject("payload") ?: return
                             if (payload.optString("mime") != "text/plain") return
@@ -292,6 +303,7 @@ class PhoneSyncClient(
                             if (echoGuard.shouldSuppress(sha)) return
                             echoGuard.markIncoming(sha)
                             onRemoteClipboard(clipText)
+                            onClipboardUpdated()
                         }
                     }
                 }
@@ -440,6 +452,28 @@ class PhoneSyncClient(
         }
         reconnectRunnable = r
         mainHandler.postDelayed(r, delay)
+
+        // If the PC's DHCP IP changed on Wi-Fi, quietly run one UDP :48194 probe on the 2nd failure
+        // and switch immediately if a new IP responds.
+        if (failCount == 2 && !discoveryAttemptedThisCycle && onDiscoverPcIp != null) {
+            discoveryAttemptedThisCycle = true
+            val discover = onDiscoverPcIp
+            discoveryExecutor.execute {
+                val found = runCatching { discover.invoke() }.getOrNull()?.trim().orEmpty()
+                if (found.isNotEmpty() && found != targetIp && wantConnected.get()) {
+                    mainHandler.post {
+                        if (!wantConnected.get() || found == targetIp) return@post
+                        val oldIp = targetIp
+                        targetIp = found
+                        failCount = 0
+                        backoffMs = 2000L
+                        onEvent("discovered new ip=$found (was $oldIp)")
+                        onPcIpDiscovered(found)
+                        openSocket()
+                    }
+                }
+            }
+        }
     }
 
     private fun cancelReconnect() {
@@ -447,16 +481,17 @@ class PhoneSyncClient(
         reconnectRunnable = null
     }
 
-    fun sendClipboard(text: String) {
+    fun sendClipboard(text: String): Boolean {
         val bytes = text.toByteArray(Charsets.UTF_8)
-        if (bytes.isEmpty() || bytes.size > ProtocolConstants.MAX_CLIPBOARD_BYTES) return
+        if (bytes.isEmpty() || bytes.size > ProtocolConstants.MAX_CLIPBOARD_BYTES) return false
         val sha = echoGuard.hash("text/plain", bytes)
-        if (echoGuard.shouldSuppress(sha)) return
+        if (echoGuard.shouldSuppress(sha)) return true
         echoGuard.markIncoming(sha)
         val sent = webSocket?.send(ProtocolMessages.clipboardEvent(localIdentity.deviceId, text, sha)) ?: false
         if (!sent) {
             Log.d("PhoneSync", "sendClipboard skipped (offline)")
         }
+        return sent
     }
 
     fun sendClipboardBatch(items: List<QueuedClip>): Boolean {
@@ -493,6 +528,7 @@ class PhoneSyncClient(
     /** Final teardown called from Service.onDestroy(). */
     fun destroy() {
         disconnect(notifyPeerManual = false)
+        runCatching { discoveryExecutor.shutdownNow() }
         val ok = client
         client = null
         runCatching { ok?.dispatcher?.executorService?.shutdown() }

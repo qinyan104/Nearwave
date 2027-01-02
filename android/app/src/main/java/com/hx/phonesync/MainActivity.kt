@@ -103,14 +103,6 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) uploadUriToCurrentDir(uri)
     }
 
-    private val refreshTick = object : Runnable {
-        override fun run() {
-            syncRuntimeState()
-            if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
-            uiHandler.postDelayed(this, 2500L)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -167,6 +159,7 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             val connState by ConnectionStateStore.state.collectAsState()
+            val clipRev by ConnectionStateStore.clipboardRevision.collectAsState()
             LaunchedEffect(connState.phase, connState.pcIp) {
                 if (connState.pcIp.isNotBlank() && connState.pcIp != pcIp) {
                     pcIp = connState.pcIp
@@ -178,6 +171,10 @@ class MainActivity : AppCompatActivity() {
                     if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
                     if (selectedTab == AppTab.FILES) loadFiles(currentPath)
                 }
+            }
+            LaunchedEffect(clipRev) {
+                cacheCount = runCatching { clipStore.pendingCount() }.getOrDefault(0)
+                if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
             }
             PhoneSyncApp(
                 selectedTab = selectedTab,
@@ -329,8 +326,7 @@ class MainActivity : AppCompatActivity() {
         }
         catchupClipboardOnForeground()
         maybeAutoConnectOnForeground()
-        uiHandler.removeCallbacks(refreshTick)
-        uiHandler.postDelayed(refreshTick, 2500L)
+        if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
     }
 
     /**
@@ -372,7 +368,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        uiHandler.removeCallbacks(refreshTick)
     }
 
     private fun syncRuntimeState() {
@@ -381,7 +376,7 @@ class MainActivity : AppCompatActivity() {
         a11yReady = ClipboardAccessibilityService.isEnabledInSettings(this)
         overlayReady = ClipboardAccessibilityService.canDrawOverlays(this)
         catchupEnabled = prefs.getBoolean("a11y_catchup_enabled", true)
-        cacheCount = runCatching { clipStore.loadAll().size }.getOrDefault(0)
+        cacheCount = runCatching { clipStore.pendingCount() }.getOrDefault(0)
         val saved = prefs.getString("pc_ip", "").orEmpty().trim()
         if (saved.isNotEmpty() && saved != pcIp) pcIp = saved
     }

@@ -132,4 +132,9 @@ class ConnLogFormatTest {
         assertEquals("已被电脑端吊销，请重新扫码配对（21:26:00）", ConnLogFormat.summary(trace))
         assertEquals("连接被电脑端吊销（请重新扫码配对）", ConnLogFormat.entries(trace).first().text)
     }
+
+    @Test
+    fun `discovered new pc ip during reconnect is explained`() {
+        assertEquals("检测到电脑新 IP，已自动切换", ConnLogFormat.describe("discovered new ip=192.168.1.99 (was 192.168.1.50)"))
+    }
 }

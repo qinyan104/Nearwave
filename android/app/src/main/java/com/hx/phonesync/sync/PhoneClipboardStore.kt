@@ -7,12 +7,14 @@ import org.json.JSONObject
 data class QueuedClip(
     val text: String,
     val sha256: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val synced: Boolean = false
 )
 
 /**
- * Local deduplicated clipboard history buffer on Android (capped at 50 entries).
- * Used to batch-push accumulated items to PC with SHA-256 deduplication on both ends.
+ * Local deduplicated clipboard buffer on Android (capped at 50 entries).
+ * Tracks [QueuedClip.synced] so items copied while offline are automatically batch-pushed
+ * (SHA-256 deduplicated) as soon as the mTLS session reconnects.
  */
 class PhoneClipboardStore(context: Context) {
     private val prefs = context.getSharedPreferences("phonesync_clips", Context.MODE_PRIVATE)
@@ -20,13 +22,12 @@ class PhoneClipboardStore(context: Context) {
     private val maxItems = 50
 
     @Synchronized
-    fun record(text: String, sha256: String) {
+    fun record(text: String, sha256: String, synced: Boolean = false) {
         val bytes = text.toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty()) return
         val existing = loadAll().filterNot { it.sha256 == sha256 }.toMutableList()
-        existing.add(0, QueuedClip(text = text, sha256 = sha256, sizeBytes = bytes.size.toLong()))
-        val trimmed = existing.take(maxItems)
-        saveAll(trimmed)
+        existing.add(0, QueuedClip(text = text, sha256 = sha256, sizeBytes = bytes.size.toLong(), synced = synced))
+        saveAll(existing.take(maxItems))
     }
 
     @Synchronized
@@ -39,9 +40,29 @@ class PhoneClipboardStore(context: Context) {
             val t = o.optString("text")
             val h = o.optString("sha256")
             if (t.isEmpty() || h.isEmpty()) continue
-            out.add(QueuedClip(t, h, o.optLong("size_bytes", t.toByteArray(Charsets.UTF_8).size.toLong())))
+            out.add(
+                QueuedClip(
+                    text = t,
+                    sha256 = h,
+                    sizeBytes = o.optLong("size_bytes", t.toByteArray(Charsets.UTF_8).size.toLong()),
+                    synced = o.optBoolean("synced", false)
+                )
+            )
         }
         return out
+    }
+
+    @Synchronized
+    fun loadPending(): List<QueuedClip> = loadAll().filterNot { it.synced }
+
+    @Synchronized
+    fun pendingCount(): Int = loadAll().count { !it.synced }
+
+    @Synchronized
+    fun markAllSynced() {
+        val items = loadAll()
+        if (items.none { !it.synced }) return
+        saveAll(items.map { it.copy(synced = true) })
     }
 
     private fun saveAll(items: List<QueuedClip>) {
@@ -51,6 +72,7 @@ class PhoneClipboardStore(context: Context) {
                 put("text", it.text)
                 put("sha256", it.sha256)
                 put("size_bytes", it.sizeBytes)
+                put("synced", it.synced)
             })
         }
         prefs.edit().putString(key, arr.toString()).apply()

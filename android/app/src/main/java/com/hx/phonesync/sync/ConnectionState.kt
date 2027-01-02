@@ -93,11 +93,18 @@ object ConnectionStateStore {
     private val _state = MutableStateFlow(ConnectionSnapshot())
     val state: StateFlow<ConnectionSnapshot> = _state.asStateFlow()
 
+    private val _clipboardRevision = MutableStateFlow(0L)
+    val clipboardRevision: StateFlow<Long> = _clipboardRevision.asStateFlow()
+
     val current: ConnectionSnapshot
         get() = _state.value
 
     fun update(snapshot: ConnectionSnapshot) {
         _state.value = snapshot.copy(updatedAtMs = System.currentTimeMillis())
+    }
+
+    fun bumpClipboardRevision() {
+        _clipboardRevision.value = _clipboardRevision.value + 1L
     }
 
     fun restoreFromPrefs(context: Context): ConnectionSnapshot {

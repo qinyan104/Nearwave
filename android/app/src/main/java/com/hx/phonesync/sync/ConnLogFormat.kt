@@ -61,6 +61,7 @@ object ConnLogFormat {
         msg.startsWith("openSocket") -> null
         msg.startsWith("network reconnect ignored") -> null
         msg == "network reconnect" -> "网络变化，重新连接"
+        msg.startsWith("discovered new ip=") -> "检测到电脑新 IP，已自动切换"
         msg.startsWith("failure:") -> "连接中断：" + reason(msg.removePrefix("failure:").trim())
         msg.startsWith("closed code=") -> closed(msg)
         msg.startsWith("retry in") -> retry(msg)

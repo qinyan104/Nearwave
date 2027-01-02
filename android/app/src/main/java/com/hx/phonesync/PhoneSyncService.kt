@@ -17,6 +17,7 @@ import android.os.Looper
 import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import com.hx.phonesync.discovery.LanDiscoveryClient
 import com.hx.phonesync.media.HotPhotoObserver
 import com.hx.phonesync.media.PhoneFileServer
 import com.hx.phonesync.security.DeviceIdentityManager
@@ -65,6 +66,8 @@ class PhoneSyncService : Service() {
     private val echoGuard = ClipboardEchoGuard()
     @Volatile
     private var lastNotifiedOnline: Boolean? = null
+    @Volatile
+    private var autoBatchSyncInFlight: Boolean = false
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -84,8 +87,9 @@ class PhoneSyncService : Service() {
         val text = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
         if (text.isNotEmpty()) {
             val sha = echoGuard.hash("text/plain", text.toByteArray(Charsets.UTF_8))
-            clipStore.record(text, sha)
-            syncClient.sendClipboard(text)
+            val sent = syncClient.sendClipboard(text)
+            clipStore.record(text, sha, synced = sent)
+            ConnectionStateStore.bumpClipboardRevision()
             WidgetUpdater.updateAll(this)
         }
     }
@@ -109,15 +113,40 @@ class PhoneSyncService : Service() {
                 cm.setPrimaryClip(ClipData.newPlainText("PhoneSync", text))
             },
             onStateChange = { snapshot ->
+                val wasOnline = ConnectionStateStore.current.isOnline
                 applyState(snapshot)
+                if (snapshot.isOnline && !wasOnline) {
+                    autoPushPendingOfflineClips()
+                }
             },
             onPeerManualDisconnect = { ip ->
                 handlePeerManualDisconnect(ip)
             },
             onBatchSyncAck = { inserted, skipped ->
-                mainHandler.post {
-                    Toast.makeText(this, "批量同步完成：新增 $inserted 条，去重跳过 $skipped 条", Toast.LENGTH_SHORT).show()
+                val wasAuto = autoBatchSyncInFlight
+                autoBatchSyncInFlight = false
+                clipStore.markAllSynced()
+                ConnectionStateStore.bumpClipboardRevision()
+                if (!wasAuto) {
+                    mainHandler.post {
+                        Toast.makeText(this, "批量同步完成：新增 $inserted 条，去重跳过 $skipped 条", Toast.LENGTH_SHORT).show()
+                    }
+                } else if (inserted > 0) {
+                    mainHandler.post {
+                        Toast.makeText(this, "已自动补推 $inserted 条离线剪贴板", Toast.LENGTH_SHORT).show()
+                    }
                 }
+            },
+            onClipboardUpdated = {
+                ConnectionStateStore.bumpClipboardRevision()
+            },
+            onDiscoverPcIp = {
+                LanDiscoveryClient.discoverPcIp(local.deviceId)
+            },
+            onPcIpDiscovered = { newIp ->
+                getSharedPreferences("phonesync", MODE_PRIVATE).edit()
+                    .putString("pc_ip", newIp)
+                    .apply()
             },
             onEvent = { msg -> DebugLog.log(this, "Conn", msg) }
         )
@@ -186,12 +215,14 @@ class PhoneSyncService : Service() {
                 DebugLog.log(this, "Service", "ACTION_SEND_TEXT len=${text.length}")
                 if (text.isNotEmpty()) {
                     val sha = echoGuard.hash("text/plain", text.toByteArray(Charsets.UTF_8))
-                    clipStore.record(text, sha)
-                    syncClient.sendClipboard(text)
+                    val sent = syncClient.sendClipboard(text)
+                    clipStore.record(text, sha, synced = sent)
+                    ConnectionStateStore.bumpClipboardRevision()
                 }
             }
             ACTION_SYNC_BATCH -> {
                 val items = clipStore.loadAll()
+                autoBatchSyncInFlight = false
                 val sent = syncClient.sendClipboardBatch(items)
                 if (!sent) {
                     mainHandler.post {
@@ -204,8 +235,9 @@ class PhoneSyncService : Service() {
                 val text = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
                 if (text.isNotEmpty()) {
                     val sha = echoGuard.hash("text/plain", text.toByteArray(Charsets.UTF_8))
-                    clipStore.record(text, sha)
-                    syncClient.sendClipboard(text)
+                    val sent = syncClient.sendClipboard(text)
+                    clipStore.record(text, sha, synced = sent)
+                    ConnectionStateStore.bumpClipboardRevision()
                 }
             }
             else -> {
@@ -249,6 +281,15 @@ class PhoneSyncService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    private fun autoPushPendingOfflineClips() {
+        val pending = clipStore.loadPending()
+        if (pending.isEmpty()) return
+        autoBatchSyncInFlight = true
+        if (!syncClient.sendClipboardBatch(pending)) {
+            autoBatchSyncInFlight = false
+        }
     }
 
     private fun handlePeerManualDisconnect(ip: String) {
