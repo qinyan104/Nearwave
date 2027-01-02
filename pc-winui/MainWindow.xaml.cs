@@ -519,7 +519,6 @@ public sealed partial class MainWindow : Window
             if (_isSettings)
             {
                 await RefreshDevicesAsync();
-                _ = RefreshPeerWallpaperAsync();
                 if (_showAuditLogs) await RefreshAuditLogsAsync();
             }
         }
@@ -531,9 +530,8 @@ public sealed partial class MainWindow : Window
         try
         {
             var devs = await _http.GetFromJsonAsync<List<DeviceItemDto>>("/api/devices") ?? [];
-            var hasWp = _peerWallpaperBytes is { Length: > 0 };
             var driveLabel = MountDriveLabel.Text;
-            var sig = $"wp:{(hasWp ? _peerWallpaperVer : 0)}|drv:{driveLabel}|" + string.Join(",", devs.Select(d =>
+            var sig = $"drv:{driveLabel}|" + string.Join(",", devs.Select(d =>
             {
                 var status = d.Connected ? "online" : FormatTime(d.LastSeenAt);
                 return $"{d.DeviceID}:{(d.Connected ? 1 : 0)}:{d.DeviceName}:{d.Platform}:{status}";
@@ -547,13 +545,13 @@ public sealed partial class MainWindow : Window
 
             foreach (var d in devs)
             {
-                PairedDevicesList.Children.Add(BuildHyperConnectDeviceCard(d, hasWp, driveLabel));
+                PairedDevicesList.Children.Add(BuildHyperConnectDeviceCard(d, driveLabel));
             }
         }
         catch { }
     }
 
-    private Border BuildHyperConnectDeviceCard(DeviceItemDto d, bool hasPeerWallpaper, string mountDrive)
+    private Border BuildHyperConnectDeviceCard(DeviceItemDto d, string mountDrive)
     {
         var online = d.Connected;
 
@@ -590,8 +588,8 @@ public sealed partial class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        // Left: Pure miniature portrait phone mockup (no opaque corner dot sticker)
-        var deviceVisual = BuildDeviceVisual(d.Platform, online, hasPeerWallpaper);
+        // Left: Minimalist native Windows 11 Fluent 2 device icon badge
+        var deviceVisual = BuildDeviceVisual(d.Platform, online);
 
         // Center: Clean 3-line hierarchy (Device Name / Dot + Calm Status / Crisp Capability Caption)
         var deviceTitle = FriendlyDeviceName(d.DeviceName, d.DeviceID);
@@ -755,178 +753,33 @@ public sealed partial class MainWindow : Window
         return card;
     }
 
-    private FrameworkElement BuildDeviceVisual(string? platform, bool online, bool hasPeerWallpaper)
+    private FrameworkElement BuildDeviceVisual(string? platform, bool online)
     {
-        var p = (platform ?? "").Trim().ToLowerInvariant();
-        bool isPhone = string.IsNullOrEmpty(p) || p.Contains("android") || p.Contains("ios") || p.Contains("phone") || p.Contains("mobile");
-        if (!isPhone)
+        // Minimalist Windows 11 Fluent 2 monochrome glyph tile (consistent with Settings icon language)
+        return new Border
         {
-            return CreateRoundedDeviceBadge(platform, online);
-        }
-
-        // Fixed-size pure miniature phone chassis (34x62) showing live portrait wallpaper cleanly
-        var screenFallback = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0),
-            EndPoint = new Windows.Foundation.Point(0.8, 1)
-        };
-        if (online)
-        {
-            screenFallback.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x26, 0x4A, 0x7A), Offset = 0.0 });
-            screenFallback.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x16, 0x24, 0x3A), Offset = 1.0 });
-        }
-        else
-        {
-            screenFallback.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x24, 0x28, 0x30), Offset = 0.0 });
-            screenFallback.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x16, 0x18, 0x1E), Offset = 1.0 });
-        }
-
-        // Precision machined-titanium smartphone miniature (36x66) with metallic bezel sheen,
-        // side hardware keys, OLED glass reflection, micro speaker pill & home bar.
-        var host = new Grid
-        {
-            Width = 36,
-            Height = 66,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
-        // Subtle side volume rocker & power button protruding on the right edge
-        var sideKeyBrush = new SolidColorBrush(online
-            ? Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)
-            : Windows.UI.Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
-        host.Children.Add(new Border
-        {
-            Width = 1.5,
-            Height = 8,
-            CornerRadius = new CornerRadius(0, 1, 1, 0),
-            Background = sideKeyBrush,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 14, 0, 0)
-        });
-        host.Children.Add(new Border
-        {
-            Width = 1.5,
-            Height = 5,
-            CornerRadius = new CornerRadius(0, 1, 1, 0),
-            Background = sideKeyBrush,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 25, 0, 0)
-        });
-
-        // Screen content (live wallpaper + subtle diagonal OLED glass reflection + micro earpiece + home bar)
-        var screenGrid = new Grid
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch
-        };
-        if (hasPeerWallpaper)
-        {
-            var wpBmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
-            {
-                DecodePixelWidth = 180,
-                UriSource = new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}")
-            };
-            screenGrid.Children.Add(new Image
-            {
-                Source = wpBmp,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Stretch,
-                Stretch = Stretch.UniformToFill,
-                Opacity = online ? 0.96 : 0.34
-            });
-        }
-
-        // Diagonal OLED glass specular sheen (gives authentic curved-glass depth over flat image)
-        var glassSheen = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0),
-            EndPoint = new Windows.Foundation.Point(1, 0.85)
-        };
-        glassSheen.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF), Offset = 0.0 });
-        glassSheen.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), Offset = 0.34 });
-        glassSheen.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Offset = 0.42 });
-        glassSheen.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x18, 0x00, 0x00, 0x00), Offset = 1.0 });
-        screenGrid.Children.Add(new Border
-        {
-            Background = glassSheen,
-            IsHitTestVisible = false
-        });
-
-        // Subtle dark micro earpiece slot tucked near top bezel (replaces harsh floating black dot)
-        screenGrid.Children.Add(new Border
-        {
-            Width = 7,
-            Height = 1.6,
-            CornerRadius = new CornerRadius(1),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0x00, 0x00, 0x00)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 2.5, 0, 0)
-        });
-
-        // Whisper-fine bottom gesture pill
-        screenGrid.Children.Add(new Border
-        {
-            Width = 10,
-            Height = 1.2,
-            CornerRadius = new CornerRadius(1),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(online ? (byte)0xA8 : (byte)0x42, 0xFF, 0xFF, 0xFF)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 2.5)
-        });
-
-        // Brushed titanium metallic outer rim gradient (top-left bright specular -> mid satin -> subtle bottom-right glint)
-        var rimBrush = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0),
-            EndPoint = new Windows.Foundation.Point(1, 1)
-        };
-        if (online)
-        {
-            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF), Offset = 0.0 });
-            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x3D, 0xC8, 0xD4, 0xE8), Offset = 0.48 });
-            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x7A, 0xFF, 0xFF, 0xFF), Offset = 1.0 });
-        }
-        else
-        {
-            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF), Offset = 0.0 });
-            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF), Offset = 1.0 });
-        }
-
-        // Ultra-thin dark OLED inner glass lip (0.75px) nested inside the brushed titanium rim
-        var innerOled = new Border
-        {
-            CornerRadius = new CornerRadius(6.8),
-            Background = screenFallback,
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD8, 0x0B, 0x0D, 0x12)),
-            BorderThickness = new Thickness(0.75),
-            Child = screenGrid
-        };
-
-        // Grounding soft shadow halo around the chassis
-        var shadowHalo = new Border
-        {
-            Width = 34.5,
-            Height = 65,
-            CornerRadius = new CornerRadius(8.8),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x42, 0x00, 0x00, 0x00)),
+            Width = 40,
+            Height = 40,
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(online
+                ? Windows.UI.Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF)),
+            BorderBrush = new SolidColorBrush(online
+                ? Windows.UI.Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(1),
-            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new Border
+            Child = new FontIcon
             {
-                CornerRadius = new CornerRadius(8),
-                BorderBrush = rimBrush,
-                BorderThickness = new Thickness(1.15),
-                Child = innerOled
+                Glyph = DeviceGlyph(platform),
+                FontSize = 18,
+                Foreground = new SolidColorBrush(online
+                    ? Windows.UI.Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)
+                    : Windows.UI.Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
             }
         };
-
-        host.Children.Add(shadowHalo);
-        return host;
     }
 
     private async Task RefreshPeerWallpaperAsync()
@@ -1216,7 +1069,6 @@ public sealed partial class MainWindow : Window
         {
             _lastDevicesSig = "";
             _ = RefreshDevicesAsync();
-            _ = RefreshPeerWallpaperAsync();
             _ = RefreshStatusAsync();
         }
         else
