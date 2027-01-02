@@ -36,6 +36,9 @@
     <Content Include="Assets\device_laptop.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Assets\k60_youmang\*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <Target Name="EnsureResourcesPri" AfterTargets="Build">

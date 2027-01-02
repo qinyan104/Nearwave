@@ -547,6 +547,10 @@ public sealed partial class MainWindow : Window
             {
                 PairedDevicesList.Children.Add(BuildHyperConnectDeviceCard(d, driveLabel));
             }
+            if (devs.Any(d => d.Connected))
+            {
+                _ = RefreshPeerWallpaperAsync();
+            }
         }
         catch { }
     }
@@ -580,10 +584,10 @@ public sealed partial class MainWindow : Window
                 : Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(14, 12, 14, 12)
+            Padding = new Thickness(10, 8, 14, 8)
         };
 
-        var row = new Grid { ColumnSpacing = 14 };
+        var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -757,6 +761,12 @@ public sealed partial class MainWindow : Window
     {
         var p = (platform ?? "").Trim().ToLowerInvariant();
         bool isPhone = string.IsNullOrEmpty(p) || p.Contains("android") || p.Contains("ios") || p.Contains("phone") || p.Contains("mobile");
+
+        if (isPhone && Phone3DTurntableView.HasAssets())
+        {
+            return new Phone3DTurntableView(online);
+        }
+
         var assetName = isPhone ? "device_phone_qingxue.png" : "device_laptop.png";
         var assetPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", assetName);
 
@@ -814,8 +824,7 @@ public sealed partial class MainWindow : Window
             if (!changed) return;
             _peerWallpaperBytes = bytes;
             _peerWallpaperVer++;
-            _lastDevicesSig = "";
-            await RefreshDevicesAsync();
+            _ = Phone3DTurntableView.ApplyPeerWallpaperAsync(bytes);
         }
         catch { }
     }
