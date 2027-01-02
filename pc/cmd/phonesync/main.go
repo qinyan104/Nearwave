@@ -183,6 +183,13 @@ func cmdServe(cfg *config.Config) error {
 	// Start local hybrid WebDAV for Explorer mount (127.0.0.1 only):
 	// Z:\最近拍摄 (local hot cache), Z:\常用文件 (local), Z:\手机存储 (live Android /sdcard/ over mTLS 1.3).
 	phoneFS := webdav.NewPhoneFS(id, srv.ActivePeer)
+	localHub := api.NewEventHub()
+	srv.SetOnStateChange(func(kind string) {
+		if kind == "state" {
+			phoneFS.ClearCache()
+		}
+		localHub.Notify(kind)
+	})
 	go func() {
 		log.Printf("[WebDAV] http://%s/ -> %s + /手机存储", cfg.WebDAVAddr, cfg.MountRootDir)
 		if err := http.ListenAndServe(cfg.WebDAVAddr, webdav.NewHybridHandler(cfg.MountRootDir, phoneFS)); err != nil {
@@ -266,6 +273,7 @@ func cmdServe(cfg *config.Config) error {
 						h := clipboard.ContentHash(mime, []byte(p))
 						_, _ = st.UpsertClipboardWithPath(id.DeviceID, mime, h, filepath.Base(p), p, sz)
 					}
+					localHub.Notify("clipboard")
 				}
 				continue
 			}
@@ -302,6 +310,7 @@ func cmdServe(cfg *config.Config) error {
 				if os.WriteFile(destPath, pngBytes, 0o600) == nil {
 					clipboard.PruneDir(clipCacheDir, 200<<20, 30*24*time.Hour)
 					_, _ = st.UpsertClipboardWithPath(id.DeviceID, "image/png", hash, fileName, destPath, int64(len(pngBytes)))
+					localHub.Notify("clipboard")
 				}
 			}
 		}
@@ -354,7 +363,7 @@ func cmdServe(cfg *config.Config) error {
 	}()
 	go func() {
 		log.Printf("[LocalAPI] http://%s", api.LocalAPIAddr)
-		if err := http.ListenAndServe(api.LocalAPIAddr, api.NewLocalHandler(cfg, id, hostName, st, srv, guard, &paused, shutdown)); err != nil {
+		if err := http.ListenAndServe(api.LocalAPIAddr, api.NewLocalHandler(cfg, id, hostName, st, srv, guard, &paused, localHub, shutdown)); err != nil {
 			log.Printf("[LocalAPI] stopped: %v", err)
 		}
 	}()

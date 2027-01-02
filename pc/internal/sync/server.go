@@ -18,7 +18,34 @@ import (
 	"phonesync-pc/internal/store"
 )
 
-const maxPairAttempts = 5
+const (
+	maxPairAttempts            = 5
+	defaultWSHeartbeatInterval = 5 * time.Second
+	defaultWSReadTimeout       = 13 * time.Second
+	defaultWSWriteTimeout      = 4 * time.Second
+	disconnectFlushGrace       = 150 * time.Millisecond
+)
+
+type peerConn struct {
+	ws       *websocket.Conn
+	deviceID string
+	ip       string
+	writeMu  sync.Mutex
+}
+
+func (p *peerConn) sendJSON(msg protocol.SyncMessage) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	_ = p.ws.SetWriteDeadline(time.Now().Add(defaultWSWriteTimeout))
+	return websocket.JSON.Send(p.ws, msg)
+}
+
+func (p *peerConn) writeClose(code int) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	_ = p.ws.SetWriteDeadline(time.Now().Add(defaultWSWriteTimeout))
+	return p.ws.WriteClose(code)
+}
 
 type Server struct {
 	id         *security.DeviceIdentity
@@ -27,28 +54,66 @@ type Server struct {
 	deviceName string
 	dataDir    string
 
-	mu           sync.Mutex
-	pairCode     string
-	pairExpires  time.Time
-	pairAttempts int
-	trustedFPs   map[string]struct{}
-	conns        map[*websocket.Conn]string // conn -> device_id
-	peerIPs      map[string]string          // device_id -> IP
-	lastPeerID   string
-	onClipboard  func(msg protocol.SyncMessage)
-	onPhotoNew   func(peerID, peerIP string, photo protocol.PhotoPayload)
+	heartbeatInterval time.Duration
+	readTimeout       time.Duration
+
+	mu                 sync.Mutex
+	pairCode           string
+	pairExpires        time.Time
+	pairAttempts       int
+	trustedFPs         map[string]struct{}
+	conns              map[*websocket.Conn]*peerConn
+	peerIPs            map[string]string // device_id -> IP
+	manualDisconnected map[string]bool   // device_id -> explicitly disconnected (skip pc-hello)
+	lastPeerID         string
+	onClipboard        func(msg protocol.SyncMessage)
+	onPhotoNew         func(peerID, peerIP string, photo protocol.PhotoPayload)
+	onStateChange      func(kind string)
 }
 
 func NewServer(id *security.DeviceIdentity, st *store.Store, guard *clipboard.EchoGuard, deviceName string) *Server {
 	return &Server{
-		id:         id,
-		store:      st,
-		guard:      guard,
-		deviceName: deviceName,
-		trustedFPs: make(map[string]struct{}),
-		conns:      make(map[*websocket.Conn]string),
-		peerIPs:    make(map[string]string),
+		id:                 id,
+		store:              st,
+		guard:              guard,
+		deviceName:         deviceName,
+		heartbeatInterval:  defaultWSHeartbeatInterval,
+		readTimeout:        defaultWSReadTimeout,
+		trustedFPs:         make(map[string]struct{}),
+		conns:              make(map[*websocket.Conn]*peerConn),
+		peerIPs:            make(map[string]string),
+		manualDisconnected: make(map[string]bool),
 	}
+}
+
+func (s *Server) SetOnStateChange(fn func(kind string)) {
+	s.mu.Lock()
+	s.onStateChange = fn
+	s.mu.Unlock()
+}
+
+func (s *Server) notifyStateChange(kind string) {
+	s.mu.Lock()
+	fn := s.onStateChange
+	s.mu.Unlock()
+	if fn != nil {
+		fn(kind)
+	}
+}
+
+func (s *Server) IsManuallyDisconnected(deviceID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.manualDisconnected[deviceID]
+}
+
+func (s *Server) MarkPeerManualDisconnected(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.manualDisconnected[deviceID] = true
+	s.mu.Unlock()
 }
 
 // ActivePeerInfo returns connection status, peer ID, IP, and device name for the desktop UI.
@@ -56,21 +121,39 @@ func (s *Server) ActivePeerInfo() (connected bool, peerID, peerIP, peerName stri
 	s.mu.Lock()
 	id := s.lastPeerID
 	ip := s.peerIPs[id]
-	for _, cid := range s.conns {
-		if cid == id {
+	for _, pc := range s.conns {
+		if pc.deviceID == id {
 			connected = true
+			if pc.ip != "" {
+				ip = pc.ip
+			}
 			break
+		}
+	}
+	if !connected {
+		for _, pc := range s.conns {
+			if pc.deviceID != "" && pc.deviceID != "unknown" {
+				connected = true
+				id = pc.deviceID
+				ip = pc.ip
+				if ip == "" {
+					ip = s.peerIPs[id]
+				}
+				break
+			}
 		}
 	}
 	s.mu.Unlock()
 	if id == "" {
 		return false, "", "", ""
 	}
-	if devs, err := s.store.ListTrustedDevices(); err == nil {
-		for _, d := range devs {
-			if d.DeviceID == id {
-				peerName = d.DeviceName
-				break
+	if s.store != nil {
+		if devs, err := s.store.ListTrustedDevices(); err == nil {
+			for _, d := range devs {
+				if d.DeviceID == id {
+					peerName = d.DeviceName
+					break
+				}
 			}
 		}
 	}
@@ -82,8 +165,8 @@ func (s *Server) ConnectedDeviceIDs() map[string]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]bool, len(s.conns))
-	for _, cid := range s.conns {
-		out[cid] = true
+	for _, pc := range s.conns {
+		out[pc.deviceID] = true
 	}
 	return out
 }
@@ -110,26 +193,28 @@ func (s *Server) RevokeDevice(deviceID string) error {
 		_ = s.store.LogAudit("device_revoke", deviceID, "revoked by local user")
 	}
 
-	var toClose []*websocket.Conn
+	var toClose []*peerConn
 	s.mu.Lock()
 	if revokedFP != "" && s.trustedFPs != nil {
 		delete(s.trustedFPs, revokedFP)
 	}
 	delete(s.peerIPs, deviceID)
+	delete(s.manualDisconnected, deviceID)
 	if s.lastPeerID == deviceID {
 		s.lastPeerID = ""
 	}
-	for ws, cid := range s.conns {
-		if cid == deviceID {
-			toClose = append(toClose, ws)
+	for ws, pc := range s.conns {
+		if pc.deviceID == deviceID {
+			toClose = append(toClose, pc)
 			delete(s.conns, ws)
 		}
 	}
 	s.mu.Unlock()
 
-	for _, ws := range toClose {
-		_ = ws.Close()
+	for _, pc := range toClose {
+		_ = pc.ws.Close()
 	}
+	s.notifyStateChange("state")
 	return nil
 }
 
@@ -139,22 +224,46 @@ func (s *Server) DisconnectDevice(deviceID string) error {
 	if deviceID == "" {
 		return fmt.Errorf("empty device_id")
 	}
-	var toClose []*websocket.Conn
+	var toClose []*peerConn
 	s.mu.Lock()
-	for ws, cid := range s.conns {
-		if cid == deviceID {
-			toClose = append(toClose, ws)
+	s.manualDisconnected[deviceID] = true
+	for ws, pc := range s.conns {
+		if pc.deviceID == deviceID {
+			toClose = append(toClose, pc)
 			delete(s.conns, ws)
 		}
 	}
 	s.mu.Unlock()
 
-	for _, ws := range toClose {
-		// Standard RFC 6455 close frame (1000 Normal Closure) with explicit reason
-		// so Android stops auto-reconnect while keeping pairing intact.
-		_ = ws.WriteClose(1000)
-		_ = ws.Close()
+	if s.store != nil {
+		_ = s.store.TouchTrustedDevice(deviceID)
+		_ = s.store.LogAudit("ws_disconnect", deviceID, "manual disconnect by PC")
 	}
+
+	var selfID string
+	if s.id != nil {
+		selfID = s.id.DeviceID
+	}
+	for _, pc := range toClose {
+		// 1. Send an explicit application-level disconnect control frame first so Android
+		//    never mistakes a fast TCP close/RST for an unexpected network drop.
+		_ = pc.sendJSON(protocol.SyncMessage{
+			Type:           "disconnect",
+			ID:             fmt.Sprintf("disc-%d", time.Now().UnixNano()),
+			SourceDeviceID: selfID,
+			TimestampMs:    time.Now().UnixMilli(),
+			Reason:         "manual",
+		})
+		// 2. Follow with standard RFC 6455 close frame 1000 (Normal Closure).
+		_ = pc.writeClose(1000)
+		// 3. Allow the close frames to flush over TLS before tearing down the socket.
+		ws := pc.ws
+		go func() {
+			time.Sleep(disconnectFlushGrace)
+			_ = ws.Close()
+		}()
+	}
+	s.notifyStateChange("state")
 	return nil
 }
 
@@ -168,13 +277,35 @@ func (s *Server) PairingCode() string {
 	return s.pairCode
 }
 
-// ActivePeer returns the IP and pinned certificate PEM of the currently connected (or most recent) peer.
+// ActivePeer returns the IP and pinned certificate PEM of the currently connected peer.
+// Returns ok=false immediately when no live WebSocket session is open so Z:\ reflects offline state.
 func (s *Server) ActivePeer() (peerIP string, peerCertPEM []byte, ok bool) {
 	s.mu.Lock()
-	id := s.lastPeerID
-	ip := s.peerIPs[id]
+	var id, ip string
+	for _, pc := range s.conns {
+		if pc.deviceID == s.lastPeerID && pc.deviceID != "" {
+			id = pc.deviceID
+			ip = pc.ip
+			if ip == "" {
+				ip = s.peerIPs[id]
+			}
+			break
+		}
+	}
+	if id == "" {
+		for _, pc := range s.conns {
+			if pc.deviceID != "" && pc.deviceID != "unknown" {
+				id = pc.deviceID
+				ip = pc.ip
+				if ip == "" {
+					ip = s.peerIPs[id]
+				}
+				break
+			}
+		}
+	}
 	s.mu.Unlock()
-	if id == "" || ip == "" {
+	if id == "" || ip == "" || s.store == nil {
 		return "", nil, false
 	}
 	cert, err := s.store.GetTrustedDeviceCert(id)
@@ -352,8 +483,10 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		s.trustedFPs = make(map[string]struct{})
 	}
 	s.trustedFPs[fp] = struct{}{}
+	delete(s.manualDisconnected, deviceID)
 	s.mu.Unlock()
 	_ = s.store.LogAudit("pair_ok", deviceID, fmt.Sprintf("paired %s (%s)", req.DeviceName, req.Platform))
+	s.notifyStateChange("state")
 
 	writeJSON(w, http.StatusOK, protocol.PairResponse{
 		OK:          true,
@@ -377,43 +510,128 @@ func (s *Server) handleWS(ws *websocket.Conn) {
 			peerIP = host
 		}
 	}
+
+	pc := &peerConn{
+		ws:       ws,
+		deviceID: peerID,
+		ip:       peerIP,
+	}
+
+	var replaced []*peerConn
 	s.mu.Lock()
-	s.conns[ws] = peerID
+	// Evict any stale/zombie sessions for the same device so BroadcastClipboard and
+	// status tracking never keep half-open sockets alive after a quick reconnect.
+	if peerID != "unknown" {
+		for oldWS, oldPC := range s.conns {
+			if oldPC.deviceID == peerID {
+				replaced = append(replaced, oldPC)
+				delete(s.conns, oldWS)
+			}
+		}
+		delete(s.manualDisconnected, peerID)
+	}
+	s.conns[ws] = pc
 	if peerIP != "" && peerID != "unknown" {
 		s.peerIPs[peerID] = peerIP
 		s.lastPeerID = peerID
 	}
+	hbInterval := s.heartbeatInterval
+	if hbInterval <= 0 {
+		hbInterval = defaultWSHeartbeatInterval
+	}
+	readTimeout := s.readTimeout
+	if readTimeout <= 0 {
+		readTimeout = defaultWSReadTimeout
+	}
 	s.mu.Unlock()
-	_ = s.store.LogAudit("ws_connect", peerID, "mTLS sync session opened")
+
+	for _, old := range replaced {
+		_ = old.ws.Close()
+	}
+	if s.store != nil {
+		_ = s.store.TouchTrustedDevice(peerID)
+		_ = s.store.LogAudit("ws_connect", peerID, "mTLS sync session opened")
+	}
+	s.notifyStateChange("state")
+
+	done := make(chan struct{})
+	defer close(done)
+
+	// Server-initiated application heartbeat so half-open TCP links (Wi-Fi off, Doze,
+	// app killed) are detected within seconds rather than lingering forever.
+	go func() {
+		ticker := time.NewTicker(hbInterval)
+		defer ticker.Stop()
+		var selfID string
+		if s.id != nil {
+			selfID = s.id.DeviceID
+		}
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				err := pc.sendJSON(protocol.SyncMessage{
+					Type:           "ping",
+					ID:             fmt.Sprintf("hb-%d", time.Now().UnixNano()),
+					SourceDeviceID: selfID,
+					TimestampMs:    time.Now().UnixMilli(),
+				})
+				if err != nil {
+					_ = ws.Close()
+					return
+				}
+			}
+		}
+	}()
 
 	defer func() {
 		s.mu.Lock()
-		delete(s.conns, ws)
+		_, stillActive := s.conns[ws]
+		if stillActive {
+			delete(s.conns, ws)
+		}
 		s.mu.Unlock()
-		_ = s.store.LogAudit("ws_disconnect", peerID, "mTLS sync session closed")
+		if stillActive {
+			if s.store != nil {
+				_ = s.store.TouchTrustedDevice(peerID)
+				_ = s.store.LogAudit("ws_disconnect", peerID, "mTLS sync session closed")
+			}
+			s.notifyStateChange("state")
+		}
 	}()
 
 	for {
+		_ = ws.SetReadDeadline(time.Now().Add(readTimeout))
 		var msg protocol.SyncMessage
 		if err := websocket.JSON.Receive(ws, &msg); err != nil {
 			return
 		}
-		if msg.Type == "ping" {
-			_ = websocket.JSON.Send(ws, protocol.SyncMessage{
-				Type:           "pong",
-				ID:             msg.ID,
-				SourceDeviceID: s.id.DeviceID,
-				TimestampMs:    time.Now().UnixMilli(),
-			})
+		if msg.Type == "pong" {
 			continue
 		}
-		if msg.Type == "photo_new" && msg.Photo != nil {
-			peerIP := ""
-			if r := ws.Request(); r != nil {
-				if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-					peerIP = host
-				}
+		if msg.Type == "ping" {
+			var selfID string
+			if s.id != nil {
+				selfID = s.id.DeviceID
 			}
+			if err := pc.sendJSON(protocol.SyncMessage{
+				Type:           "pong",
+				ID:             msg.ID,
+				SourceDeviceID: selfID,
+				TimestampMs:    time.Now().UnixMilli(),
+			}); err != nil {
+				return
+			}
+			continue
+		}
+		if msg.Type == "disconnect" {
+			if peerID != "unknown" && (msg.Reason == "" || msg.Reason == "manual") {
+				s.MarkPeerManualDisconnected(peerID)
+			}
+			return
+		}
+		if msg.Type == "photo_new" && msg.Photo != nil {
 			s.mu.Lock()
 			cb := s.onPhotoNew
 			s.mu.Unlock()
@@ -449,11 +667,18 @@ func (s *Server) handleWS(ws *websocket.Conn) {
 			inserted, skipped, err := s.store.InsertClipboardBatch(peerID, entries)
 			if err == nil {
 				_ = s.store.LogAudit("clipboard_batch", peerID, fmt.Sprintf("received=%d inserted=%d skipped_dup=%d", len(entries), inserted, skipped))
+				if inserted > 0 {
+					s.notifyStateChange("clipboard")
+				}
 			}
-			_ = websocket.JSON.Send(ws, protocol.SyncMessage{
+			var selfID string
+			if s.id != nil {
+				selfID = s.id.DeviceID
+			}
+			_ = pc.sendJSON(protocol.SyncMessage{
 				Type:           "clipboard_batch_ack",
 				ID:             msg.ID,
-				SourceDeviceID: s.id.DeviceID,
+				SourceDeviceID: selfID,
 				TimestampMs:    time.Now().UnixMilli(),
 				Ack: &protocol.BatchAck{
 					Received:   len(entries),
@@ -479,6 +704,7 @@ func (s *Server) handleWS(ws *websocket.Conn) {
 		}
 		s.guard.MarkIncoming(hash)
 		_, _ = s.store.UpsertClipboard(peerID, msg.Payload.MIME, hash, msg.Payload.Text, msg.Payload.SizeBytes)
+		s.notifyStateChange("clipboard")
 
 		s.mu.Lock()
 		cb := s.onClipboard
@@ -497,6 +723,7 @@ func (s *Server) BroadcastClipboard(text string) error {
 	hash := clipboard.ContentHash("text/plain", data)
 	s.guard.MarkIncoming(hash)
 	_, _ = s.store.UpsertClipboard(s.id.DeviceID, "text/plain", hash, text, int64(len(data)))
+	s.notifyStateChange("clipboard")
 
 	msg := protocol.SyncMessage{
 		Type:           "clipboard",
@@ -512,14 +739,17 @@ func (s *Server) BroadcastClipboard(text string) error {
 	}
 
 	s.mu.Lock()
-	peers := make([]*websocket.Conn, 0, len(s.conns))
-	for c := range s.conns {
-		peers = append(peers, c)
+	peers := make([]*peerConn, 0, len(s.conns))
+	for _, pc := range s.conns {
+		peers = append(peers, pc)
 	}
 	s.mu.Unlock()
 
-	for _, c := range peers {
-		_ = websocket.JSON.Send(c, msg)
+	for _, pc := range peers {
+		if err := pc.sendJSON(msg); err != nil {
+			// Immediately tear down dead sockets instead of silently ignoring write errors.
+			_ = pc.ws.Close()
+		}
 	}
 	return nil
 }

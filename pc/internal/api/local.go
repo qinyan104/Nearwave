@@ -2,11 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +22,46 @@ import (
 )
 
 const LocalAPIAddr = "127.0.0.1:48195"
+
+// EventHub broadcasts lightweight state/clipboard change notifications over SSE (/api/events)
+// so the WinUI tray popover reacts immediately instead of waiting on a 2-second poll timer.
+type EventHub struct {
+	mu   sync.Mutex
+	subs map[chan string]struct{}
+}
+
+func NewEventHub() *EventHub {
+	return &EventHub{subs: make(map[chan string]struct{})}
+}
+
+func (h *EventHub) Subscribe() (chan string, func()) {
+	ch := make(chan string, 16)
+	h.mu.Lock()
+	h.subs[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		if _, ok := h.subs[ch]; ok {
+			delete(h.subs, ch)
+			close(ch)
+		}
+		h.mu.Unlock()
+	}
+}
+
+func (h *EventHub) Notify(kind string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.subs {
+		select {
+		case ch <- kind:
+		default:
+		}
+	}
+}
 
 type StatusResponse struct {
 	DeviceID      string `json:"deviceId"`
@@ -58,6 +100,7 @@ func NewLocalHandler(
 	srv *syncsrv.Server,
 	guard *clipboard.EchoGuard,
 	paused *atomic.Bool,
+	hub *EventHub,
 	onQuit func(),
 ) http.Handler {
 	mux := http.NewServeMux()
@@ -67,6 +110,45 @@ func NewLocalHandler(
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
+
+	mux.HandleFunc("/api/events", func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, "event: ready\ndata: ok\n\n")
+		flusher.Flush()
+
+		if hub == nil {
+			<-r.Context().Done()
+			return
+		}
+		ch, unsub := hub.Subscribe()
+		defer unsub()
+		keepalive := time.NewTicker(25 * time.Second)
+		defer keepalive.Stop()
+
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case kind, ok := <-ch:
+				if !ok {
+					return
+				}
+				_, _ = fmt.Fprintf(w, "event: %s\ndata: %d\n\n", kind, time.Now().UnixMilli())
+				flusher.Flush()
+			case <-keepalive.C:
+				_, _ = fmt.Fprint(w, ": ping\n\n")
+				flusher.Flush()
+			}
+		}
+	})
 
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		connected, _, peerIP, peerName := srv.ActivePeerInfo()
@@ -264,6 +346,7 @@ func NewLocalHandler(
 	mux.HandleFunc("/api/pause/toggle", func(w http.ResponseWriter, r *http.Request) {
 		next := !paused.Load()
 		paused.Store(next)
+		hub.Notify("state")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": next})
 	})
 

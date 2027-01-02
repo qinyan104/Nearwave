@@ -372,3 +372,12 @@ func (s *Store) DeleteTrustedDevice(deviceID string) error {
 	_, err := s.db.Exec(`DELETE FROM trusted_devices WHERE device_id = ?`, deviceID)
 	return err
 }
+
+// TouchTrustedDevice updates last_seen_at to the current time for a paired device.
+func (s *Store) TouchTrustedDevice(deviceID string) error {
+	if deviceID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE trusted_devices SET last_seen_at = ? WHERE device_id = ?`, time.Now().UnixMilli(), deviceID)
+	return err
+}

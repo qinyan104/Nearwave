@@ -144,6 +144,23 @@ func (p *PhoneFS) invalidateCache(rel string) {
 	delete(p.dirCache, parent)
 }
 
+// ClearCache drops all cached remote directory/stat metadata and closes idle pooled connections.
+// Call this whenever the phone connects, disconnects, or changes IP so Explorer never sees stale state.
+func (p *PhoneFS) ClearCache() {
+	p.mu.Lock()
+	p.dirCache = make(map[string]dirCacheItem)
+	p.statCache = make(map[string]statCacheItem)
+	cli := p.client
+	p.client = nil
+	p.cachedIP = ""
+	p.mu.Unlock()
+	if cli != nil {
+		if tr, ok := cli.Transport.(*http.Transport); ok {
+			tr.CloseIdleConnections()
+		}
+	}
+}
+
 func (p *PhoneFS) statRemote(rel string) (remoteEntry, error) {
 	if isWindowsNoise(rel) {
 		return remoteEntry{}, os.ErrNotExist

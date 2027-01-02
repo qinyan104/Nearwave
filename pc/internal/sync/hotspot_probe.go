@@ -2,6 +2,7 @@ package syncsrv
 
 import (
 	"crypto/tls"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net"
@@ -13,6 +14,14 @@ import (
 	"phonesync-pc/internal/config"
 	"phonesync-pc/internal/discovery"
 	"phonesync-pc/internal/security"
+)
+
+type pcHelloResult int
+
+const (
+	pcHelloFailed pcHelloResult = iota
+	pcHelloAccepted
+	pcHelloPaused
 )
 
 // StartHotspotAutoReconnect periodically probes private IPv4 default gateways (phone hotspot)
@@ -65,22 +74,35 @@ func (s *Server) StartHotspotAutoReconnect(stop <-chan struct{}) {
 				return 20 * time.Second
 			}
 
+			probedAny := false
 			for _, gw := range gws {
 				localIP := localIPForTarget(gw)
 				if localIP == "" {
 					continue
 				}
 				for _, dev := range devs {
+					if s.IsManuallyDisconnected(dev.DeviceID) {
+						continue
+					}
 					certPEM, err := s.store.GetTrustedDeviceCert(dev.DeviceID)
 					if err != nil || len(certPEM) == 0 {
 						continue
 					}
-					if sendPcHello(s.id, certPEM, gw, localIP) {
+					probedAny = true
+					switch sendPcHello(s.id, certPEM, gw, localIP) {
+					case pcHelloAccepted:
 						failCount = 0
 						delay = minDelay
 						return 15 * time.Second
+					case pcHelloPaused:
+						s.MarkPeerManualDisconnected(dev.DeviceID)
+						return 30 * time.Second
 					}
 				}
+			}
+			if !probedAny {
+				// All paired devices are explicitly disconnected; stay quiet until user reconnects.
+				return 20 * time.Second
 			}
 
 			failCount++
@@ -131,10 +153,10 @@ func localIPForTarget(targetIP string) string {
 	return ua.IP.String()
 }
 
-func sendPcHello(id *security.DeviceIdentity, peerCertPEM []byte, gwIP, pcIP string) bool {
+func sendPcHello(id *security.DeviceIdentity, peerCertPEM []byte, gwIP, pcIP string) pcHelloResult {
 	block, _ := pem.Decode(peerCertPEM)
 	if block == nil {
-		return false
+		return pcHelloFailed
 	}
 	expectedFP := security.FingerprintDER(block.Bytes)
 	tlsCfg := &tls.Config{
@@ -160,12 +182,22 @@ func sendPcHello(id *security.DeviceIdentity, peerCertPEM []byte, gwIP, pcIP str
 	endpoint := fmt.Sprintf("https://%s:%d/api/v1/control/pc-hello?ip=%s", gwIP, config.FilePort, url.QueryEscape(pcIP))
 	req, err := http.NewRequest(http.MethodPost, endpoint, nil)
 	if err != nil {
-		return false
+		return pcHelloFailed
 	}
 	resp, err := cli.Do(req)
 	if err != nil {
-		return false
+		return pcHelloFailed
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	if resp.StatusCode != http.StatusOK {
+		return pcHelloFailed
+	}
+	var payload struct {
+		OK     bool `json:"ok"`
+		Paused bool `json:"paused"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err == nil && payload.Paused {
+		return pcHelloPaused
+	}
+	return pcHelloAccepted
 }

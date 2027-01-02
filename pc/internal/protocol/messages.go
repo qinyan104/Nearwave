@@ -34,10 +34,11 @@ type PhotoPayload struct {
 }
 
 type SyncMessage struct {
-	Type           string             `json:"type"` // "clipboard" | "clipboard_batch" | "clipboard_batch_ack" | "photo_new" | "ping" | "pong"
+	Type           string             `json:"type"` // "clipboard" | "clipboard_batch" | "clipboard_batch_ack" | "photo_new" | "ping" | "pong" | "disconnect"
 	ID             string             `json:"id"`
 	SourceDeviceID string             `json:"source_device_id"`
 	TimestampMs    int64              `json:"timestamp_ms"`
+	Reason         string             `json:"reason,omitempty"`
 	Payload        *ClipboardPayload  `json:"payload,omitempty"`
 	Items          []ClipboardPayload `json:"items,omitempty"`
 	Ack            *BatchAck          `json:"ack,omitempty"`
