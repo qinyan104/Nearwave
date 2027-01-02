@@ -1,6 +1,6 @@
 # Nearwave（咫尺）通信与安全协议约定（v0.2.3）
 
-本文档记录 **Windows PC（Go + WinUI 3）** 与 **Android（Kotlin + MIUIX + 可选 LSPosed）** 之间当前实际运行的端口、安全、剪贴板、配对与文件接口约定。
+本文档记录 **Windows PC（Go Daemon + WinUI 3 托盘面板）** 与 **Android（Kotlin + Jetpack Compose + MIUIX）** 之间当前实际运行的端口、安全、心跳、断线对称控制、剪贴板、配对、壁纸与文件接口约定。
 
 ---
 
@@ -8,12 +8,14 @@
 
 | 项 | 值 | 说明 |
 | :--- | :--- | :--- |
-| 控制/同步端口（PC） | `48190` | mTLS 1.3：WebSocket 剪贴板通道、远程剪贴板/磁盘/续传 API |
-| 文件/控制端口（Android） | `48191` | mTLS 1.3：手机存储 API（256KB Range 流式读写）、热点 `pc-hello` 握手入口 |
-| PC 本地 WebDAV 端口 | `48192` | 仅监听 `127.0.0.1`，供 WinFsp + rclone 挂载 `Z:` |
+| 控制/同步端口（PC） | `48190` | mTLS 1.3：WebSocket 剪贴板/控制通道、远程剪贴板/磁盘/壁纸/续传 API |
+| 文件/控制端口（Android） | `48191` | mTLS 1.3：手机存储 API（256KB Range 流式读写）、热点 `pc-hello` 握手入口；主动断开时停止监听 |
+| PC 本地 WebDAV 端口 | `48192` | 仅监听 `127.0.0.1`，供 WinFsp + rclone 挂载 `Z:`（2s 拨号超时防离线卡死） |
 | 首次配对端口（PC） | `48193` | TLS 1.3：`POST /api/v1/pair`（6 位一次性配对码） |
 | 局域网发现端口（UDP） | `48194` | 按需静默单播发现（PC 仅向已配对设备 ID 应答） |
-| PC 本地管理 API | `127.0.0.1:48195` | 供 `pc-winui` 托盘面板读取状态、二维码、设备管理与退出 |
+| PC 本地管理 API | `127.0.0.1:48195` | 供 `pc-winui` 托盘面板订阅 SSE、读写状态/二维码/设备管理/审计日志与退出；启动失败立即快速报错 |
+| rclone RC 控制端口 | `127.0.0.1:48196` | 供 PC Daemon 离线/切线时调用 `vfs/forget` 清理 `Z:` 缓存，消除幽灵目录 |
+| PC 单实例互斥锁 | `Global\NearwavePhoneSyncDaemonSingleton` | 防止重复拉起多个 `phonesync.exe` 守护进程 |
 | 默认挂载盘符 | `Z:` | 远程列盘自动跳过 `Z:` 防止递归挂载 |
 | 剪贴板单条上限 | `10 MB` | 超大内容不走长连接通道 |
 | 防回环抑制窗口 | `3000 ms` | 写入本地剪贴板后忽略同 SHA-256 回推 |
@@ -36,35 +38,56 @@ nearwave://pair?ip=<pc_ipv4>&port=48193&code=<6位数字>&fp=<pc指纹前16位he
   - 成功返回 `cert_pem` 后，Android 若携带二维码/链接中的 `fp` 前缀，**必须在落盘信任前校验服务端证书指纹前缀匹配**（防公共 Wi-Fi 中间人攻击）。
   - 校验通过后双方将对方证书持久化至本地信任库（PC：SQLite `trusted_devices` + 内存指纹缓存；Android：`pc.crt.pem`）。
 
-### 2.3 断开 vs 吊销（三态连接模型）
-- **断开（保留配对）**：
-  - PC 端发送标准 RFC 6455 关闭帧 `1000`（保留 `trusted_devices` 与 TLS 指纹缓存）。
-  - Android 端收到 `code == 1000` 或用户手动点「断开」（持久化 `manual_disconnect = true`）后，**立即停止自动重连**；切网回调与热点 `pc-hello` 均尊重该标志，不再偷偷拉起连接。
+### 2.3 双向心跳、对称断开与吊销
+- **WebSocket 保活心跳**：
+  - PC 与 Android 均以 `5s` 周期发送 Ping、超时阈值 `12s`，网络闪断、合盖或切 Wi-Fi 时可在数秒内识别死连接，不再出现半开幽灵在线状态。
+  - PC 端 `ActivePeer()` 实时返回当前活跃 WebSocket 对应的设备信息与连接代次（`connGen`），并通过本地 SSE `event: state` 毫秒级推送给 `pc-winui` 刷新托盘、底栏与设备卡片。
+- **对称主动断开（保留配对）**：
+  - 任意一端点击「断开」时，先通过 WebSocket 发送显式控制帧：
+    ```json
+    {"type":"disconnect","reason":"manual"}
+    ```
+    再发送 RFC 6455 标准关闭帧 `1000`。
+  - **Android 收到对端断开或本端点击断开**：持久化 `manual_disconnect = true` 与来源（`local` / `peer`），停止自动重连并**同步停止 `:48191` 手机文件服务**（避免断连后 `Z:` 盘继续访问手机存储）；PC 端则刷新 `rclone` `vfs/forget` 缓存。
+  - 切网回调与热点 `pc-hello` 均尊重 `manual_disconnect`，不会擅自重新拉起。
 - **吊销（删除信任）**：
-  - PC 端从 SQLite 删除设备、驱逐内存指纹缓存、强制关闭该设备 WebSocket 并写 `device_revoke` 审计日志。
-  - Android 端收到证书拒绝异常（`SSLHandshakeException` / 证书类 `SSLException`）时**立即停止重连**；Android 首页「已配对设备 → 吊销」带二次确认，清空本地 `pc.crt.pem` 与 `pc_ip`。
+  - PC 端从 SQLite 删除设备、驱逐内存指纹缓存、强制关闭 WebSocket 并写 `device_revoke` 审计日志。
+  - Android 端收到证书拒绝异常（`SSLHandshakeException` / 证书类 `SSLException`）时**立即停止重连**；Android「设备管理 / 设置 → 解除配对」带二次确认，清空本地 `pc.crt.pem`、`pc_ip` 与缓存壁纸。
 
-### 2.4 异常断线重连
+### 2.4 异常断线重连与 DHCP IP 自愈
 - **PC 热点探测**：离线时探测私有默认网关，向 `https://<gateway>:48191/api/v1/control/pc-hello?ip=<pc_ip>` 发送 mTLS 通知；指数退避 `8s → 16s → 32s → 64s`，连续失败 `4` 次静默。
-- **Android 立即重连**：点「立即重连」瞬间直连上次已知 IP，同时后台静默跑 UDP `:48194` 发现；仅当检测到 DHCP 新 IP 时无感切换。
+- **Android 退避重连 + DHCP 自愈**：
+  - 异常断线最多重试 `4` 次（指数退避）；从第 `2` 次失败起在 Wi-Fi 下自动触发 UDP `:48194` 局域网发现，若检测到电脑新 DHCP IP 则自动更新 `pc_ip`、重建 TLS 客户端并重连。
+  - 用户点击「立即重连」时瞬间直连上次已知 IP，同时后台并行跑 UDP `:48194` 发现兜底。
+- **Android 单一状态源**：`ConnectionStateStore`（`StateFlow<ConnectionSnapshot>` + `clipboardRevision`）统一驱动首页、剪贴板、文件页、通知栏与桌面小组件，彻底消除多处状态不同步。
 
 ---
 
 ## 3. 剪贴板同步（WebSocket over mTLS）
 
 - 连接地址：`wss://<pc_ip>:48190/ws/v1/sync`
-- 支持单条事件 `clipboard` 及批量去重同步 `clipboard_batch` / `clipboard_batch_ack`。
+- 支持消息类型：
+  - `clipboard`：单条实时文本同步；
+  - `clipboard_batch` / `clipboard_batch_ack`：批量去重同步（Android 重连成功后自动静默补推离线缓存）；
+  - `clipboard_changed`：PC 端历史发生变更（如新增图片/文件、置顶、删除、清空）时推送的轻量刷新提示，Android 收到后递增 `clipboardRevision` 即时刷新列表（替代轮询）；
+  - `disconnect`：优雅主动断开控制帧。
 - **Echo Guard 防回环**：写入系统剪贴板前登记 `(sha256, now + 3000ms)`，窗口期内忽略同哈希回推。
-- **Android 监听分层**：
-  - 标准模式（默认）：小组件 / 下拉磁贴 / 系统分享；
-  - LSPosed 模式（可选）：在 `system_server` `ClipboardService.setPrimaryClipInternalLocked` 内仅读取纯内存 `item.text`，通过单线程异步发送广播，App 设置页即时启停，无需授予 KSU Root 权限。
+- **Android 采集分层**：
+  - 手动推送（默认）：首页按钮 / 下拉磁贴 / 桌面小组件 / 系统分享菜单；
+  - 无障碍自动剪贴板（实验，免 Root）：通过 `ClipboardAccessibilityService` 监听复制事件后拉起 0.05s 透明焦点窗读取剪贴板，辅以可选「解锁补采」与前台兜底补读，全链路按 SHA-256 去重。
 
 ---
 
-## 4. 双向文件接口与断点续传（最小权限）
+## 4. 双向文件、剪贴板与壁纸接口（最小权限）
 
 ### 4.1 手机 → 电脑（PC `48190`, mTLS 1.3）
+- `GET /api/v1/ping` — 连通性检查与本机设备名返回
 - `GET /api/v1/clipboard?q=&source=&limit=` — 读取 PC SQLite 剪贴板历史
+- `GET /api/v1/clipboard/media?id=...` — 读取剪贴板图片/文件缩略图或原文件
+- `POST /api/v1/clipboard/pin?id=...` — 置顶 / 取消置顶剪贴板条目
+- `DELETE /api/v1/clipboard/delete?id=...` — 从剪贴板历史记录移除条目
+- `GET /api/v1/wallpaper` — 拉取 PC 桌面壁纸缩略图（供 Android Hero 卡片毛玻璃背景）
+- `PUT /api/v1/wallpaper` — 上传手机壁纸缩略图（供 PC WinUI 设备卡片背景）
 - `GET /api/v1/fs/drives` — 列出电脑盘符（自动跳过 `Z:`）
 - `GET /api/v1/fs/list?path=...` — 目录列表（过滤 `.` / `$` 前缀与 Windows 系统文件）
 - `GET /api/v1/fs/file?path=...` — HTTP Range 下载（`http.ServeContent`，支持 `206 Partial Content`）
@@ -88,11 +111,14 @@ nearwave://pair?ip=<pc_ipv4>&port=48193&code=<6位数字>&fp=<pc指纹前16位he
 
 ## 5. PC 本地管理 API（仅 `127.0.0.1:48195`）
 
-- `GET /api/status` — 状态、指纹、`pairCode`、`pairIP`、`pairURI`、挂载状态、在线设备
+- `GET /api/events` — Server-Sent Events 实时推送流（`ready` / `state` / `clipboard`）
+- `GET /api/status` — 连接状态、本机指纹、`pairCode`、`pairIP`、`pairURI`、挂载盘符、在线设备名
+- `GET /api/wallpaper/peer` — 读取已缓存的手机壁纸缩略图
 - `GET /api/pair/qr.png` — 动态生成配对二维码 PNG（`Cache-Control: no-store`）
 - `POST /api/pair/refresh` — 刷新 6 位一次性配对码并重置失败计数
-- `GET /api/devices` — 已配对设备列表（含在线状态）
-- `POST /api/devices/disconnect?id=...` — 主动断开（保留配对）
-- `POST /api/devices/revoke?id=...` — 一键吊销（删库 + 驱逐缓存 + 踢线）
+- `GET /api/devices` — 已配对设备列表（含实时在线状态、指纹与最后在线时间）
+- `POST /api/devices/disconnect?id=...` — 主动断开（保留配对，发送 `disconnect` 控制帧 + 触发 `vfs/forget`）
+- `POST /api/devices/revoke?id=...` — 一键吊销（删库 + 驱逐缓存 + 踢线 + 写审计日志）
+- `GET /api/audit?limit=...` — 读取最近安全与连接审计日志（连接/断开/配对/锁定/证书拦截/吊销）
 - `GET /api/clipboard`、`POST /api/clipboard/{copy,pin,delete,clear,reveal}`、`GET /api/clipboard/media`
 - `POST /api/pause/toggle`、`POST /api/autostart/toggle`、`POST /api/mount/open`、`POST /api/quit`

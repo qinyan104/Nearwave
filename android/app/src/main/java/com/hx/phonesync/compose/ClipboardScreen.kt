@@ -30,6 +30,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Archive
@@ -46,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,6 +131,17 @@ fun ClipboardScreen(
     var selectedItem by remember { mutableStateOf<RemoteClipboardEntry?>(null) }
     val ptrState = rememberPullToRefreshState()
     val filterTabs = remember { listOf("all" to "全部", "phone" to "手机", "pc" to "电脑") }
+    val queryState = rememberTextFieldState(initialText = query)
+    LaunchedEffect(query) {
+        if (queryState.text.toString() != query) {
+            queryState.setTextAndPlaceCursorAtEnd(query)
+        }
+    }
+    LaunchedEffect(queryState) {
+        snapshotFlow { queryState.text.toString() }.collect { current ->
+            if (current != query) onQueryChange(current)
+        }
+    }
     // Immediate local filtering prevents jarring stale-list flash while async PC query returns
     val displayedItems = remember(items, filter, query) {
         val q = query.trim().lowercase(Locale.getDefault())
@@ -188,8 +204,7 @@ fun ClipboardScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             TextField(
-                                value = query,
-                                onValueChange = onQueryChange,
+                                state = queryState,
                                 label = "搜索剪贴板历史...",
                                 leadingIcon = {
                                     Symbol(
@@ -200,7 +215,7 @@ fun ClipboardScreen(
                                     )
                                 },
                                 trailingIcon = {
-                                    if (query.isNotEmpty()) {
+                                    if (queryState.text.isNotEmpty()) {
                                         Symbol(
                                             symbol = MiuixIcons.Symbol.CloseSmall,
                                             contentDescription = "清空",
@@ -208,11 +223,14 @@ fun ClipboardScreen(
                                             modifier = Modifier
                                                 .padding(end = 12.dp)
                                                 .size(18.dp)
-                                                .clickable { onQueryChange("") }
+                                                .clickable {
+                                                    queryState.clearText()
+                                                    onQueryChange("")
+                                                }
                                         )
                                     }
                                 },
-                                singleLine = true,
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             SegmentedFilterBar(

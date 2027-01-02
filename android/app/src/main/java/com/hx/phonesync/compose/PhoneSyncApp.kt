@@ -29,6 +29,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -474,7 +480,7 @@ fun PhoneSyncApp(
         }
 
         // New Folder Dialog
-        var folderName by remember { mutableStateOf("") }
+        val folderNameState = rememberTextFieldState()
         WindowDialog(
             show = showMkdir,
             title = "新建文件夹",
@@ -482,10 +488,9 @@ fun PhoneSyncApp(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextField(
-                    value = folderName,
-                    onValueChange = { folderName = it },
+                    state = folderNameState,
                     label = "文件夹名称",
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(2.dp))
@@ -499,8 +504,8 @@ fun PhoneSyncApp(
                         text = "创建",
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         onClick = {
-                            val trimmed = folderName.trim()
-                            folderName = ""
+                            val trimmed = folderNameState.text.toString().trim()
+                            folderNameState.clearText()
                             showMkdir = false
                             if (trimmed.isNotEmpty()) onFsMkdir(trimmed)
                         },
@@ -511,9 +516,15 @@ fun PhoneSyncApp(
         }
 
         // Pair / Reconnect Dialog
-        var ipInput by remember(pcIp, showPairDialog) { mutableStateOf(pcIp) }
-        var codeInput by remember(showPairDialog) { mutableStateOf("") }
+        val ipState = rememberTextFieldState(initialText = pcIp)
+        val codeState = rememberTextFieldState()
         var fpPrefixInput by remember(showPairDialog) { mutableStateOf("") }
+        LaunchedEffect(pcIp, showPairDialog) {
+            if (showPairDialog) {
+                ipState.setTextAndPlaceCursorAtEnd(pcIp)
+                codeState.clearText()
+            }
+        }
         WindowDialog(
             show = showPairDialog,
             title = "电脑 IP 与重新配对",
@@ -537,8 +548,8 @@ fun PhoneSyncApp(
                             if (parsed == null) {
                                 Toast.makeText(context, "剪贴板中没有有效的配对链接", Toast.LENGTH_SHORT).show()
                             } else {
-                                ipInput = parsed.ip
-                                codeInput = parsed.code
+                                ipState.setTextAndPlaceCursorAtEnd(parsed.ip)
+                                codeState.setTextAndPlaceCursorAtEnd(parsed.code.take(6))
                                 fpPrefixInput = parsed.fingerprintPrefix
                                 Toast.makeText(context, "已填入 IP 与配对码", Toast.LENGTH_SHORT).show()
                             }
@@ -547,17 +558,16 @@ fun PhoneSyncApp(
                     )
                 }
                 TextField(
-                    value = ipInput,
-                    onValueChange = { ipInput = it },
+                    state = ipState,
                     label = "电脑 IP（如 192.168.43.100）",
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth()
                 )
                 TextField(
-                    value = codeInput,
-                    onValueChange = { codeInput = it.take(6) },
+                    state = codeState,
+                    inputTransformation = InputTransformation.maxLengthTrim(6),
                     label = "6 位一次性配对码（可选）",
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(2.dp))
@@ -568,11 +578,11 @@ fun PhoneSyncApp(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        text = if (codeInput.trim().length == 6) "配对并连接" else "保存并重连",
+                        text = if (codeState.text.toString().trim().length == 6) "配对并连接" else "保存并重连",
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         onClick = {
-                            val ip = ipInput.trim()
-                            val code = codeInput.trim()
+                            val ip = ipState.text.toString().trim()
+                            val code = codeState.text.toString().trim()
                             if (code.length == 6) {
                                 onPair(ip, code, fpPrefixInput, onDismissPairDialog)
                             } else {

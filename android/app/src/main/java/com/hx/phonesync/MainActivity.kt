@@ -442,7 +442,7 @@ class MainActivity : AppCompatActivity() {
                     isPhone = true,
                     mime = "text/plain",
                     text = it.text,
-                    sizeBytes = it.sizeBytes.toLong(),
+                    sizeBytes = it.sizeBytes,
                     pinned = false,
                     updatedAt = 0L
                 )
@@ -460,12 +460,12 @@ class MainActivity : AppCompatActivity() {
                 .getOrNull()
                 ?.let { bytes ->
                     decodeThumbnail(bytes, 480)?.also { b ->
-                        runCatching {
+                        try {
                             diskFile.outputStream().use { out ->
                                 b.compress(Bitmap.CompressFormat.JPEG, 82, out)
                             }
                             pruneThumbCache()
-                        }
+                        } catch (_: Throwable) {}
                     }
                 }
             runOnUiThread { onReady(bmp) }
@@ -555,7 +555,7 @@ class MainActivity : AppCompatActivity() {
             val res = remoteClient.deleteClipboard(ip, entry.id)
             runOnUiThread {
                 res.onSuccess {
-                    runCatching { File(thumbDir, "${entry.id}.jpg").delete() }
+                    try { File(thumbDir, "${entry.id}.jpg").delete() } catch (_: Throwable) {}
                     toast("已删除")
                     loadClipboard()
                 }.onFailure { toast("删除失败：${it.message}") }
@@ -818,7 +818,7 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(this, PhoneSyncService::class.java).apply {
                 action = PhoneSyncService.ACTION_DISCONNECT
             }
-            runCatching { startService(intent) }
+            try { startService(intent) } catch (_: Throwable) {}
         } else {
             DebugLog.log(this, "Conn", "disconnected manual")
             ConnectionStateStore.update(
@@ -879,7 +879,7 @@ class MainActivity : AppCompatActivity() {
         pcIp = ""
         pcName = ""
         pcWallpaperBitmap = null
-        runCatching { File(filesDir, "pc_wallpaper.jpg").delete() }
+        try { File(filesDir, "pc_wallpaper.jpg").delete() } catch (_: Throwable) {}
         ConnectionStateStore.update(ConnectionSnapshot(phase = ConnectionPhase.UNPAIRED, pcIp = ""))
         WidgetUpdater.updateAll(this)
         clipItems = emptyList()
@@ -904,7 +904,7 @@ class MainActivity : AppCompatActivity() {
             remoteClient.fetchWallpaper(ip).onSuccess { bytes ->
                 if (bytes.isNotEmpty()) {
                     val f = File(filesDir, "pc_wallpaper.jpg")
-                    runCatching { f.writeBytes(bytes) }
+                    try { f.writeBytes(bytes) } catch (_: Throwable) {}
                     val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
                     if (bmp != null) {
                         runOnUiThread { pcWallpaperBitmap = bmp }
