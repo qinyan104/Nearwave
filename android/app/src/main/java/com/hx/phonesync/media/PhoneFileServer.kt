@@ -172,6 +172,8 @@ class PhoneFileServer(
                         // Full storage API (Z:\手机存储\)
                         pathOnly == "/api/v1/control/pc-hello" && method == "POST" -> handlePcHello(out, getQueryParam(query, "ip"), keepAlive)
                         pathOnly == "/api/v1/fs/list" -> handleFsList(out, relPath, keepAlive)
+                        pathOnly == "/api/v1/fs/walk" -> handleFsWalk(out, relPath, keepAlive)
+                        pathOnly == "/api/v1/media/albums" -> handleMediaAlbums(out, keepAlive)
                         pathOnly == "/api/v1/fs/stat" -> handleFsStat(out, relPath, keepAlive)
                         pathOnly == "/api/v1/fs/file" && method == "GET" -> handleFsGet(out, relPath, rangeHeader, keepAlive)
                         pathOnly == "/api/v1/fs/file" && method == "PUT" -> handleFsPut(ins, out, relPath, contentLength, keepAlive)
@@ -249,6 +251,63 @@ class PhoneFileServer(
                     put("mod_ms", f.lastModified())
                 })
             }
+        sendJson(out, arr.toString(), keepAlive)
+    }
+
+    private fun handleMediaAlbums(out: OutputStream, keepAlive: Boolean) {
+        val arr = MediaAlbumScanner.scanToJsonArray(context)
+        sendJson(out, arr.toString(), keepAlive)
+    }
+
+    /**
+     * Recursively lists all regular non-hidden files under [relPath] in one round-trip
+     * for fast incremental backup diffing (Way B: exact /sdcard/ relative paths preserved).
+     */
+    private fun handleFsWalk(out: OutputStream, relPath: String, keepAlive: Boolean) {
+        val cleaned = relPath.replace('\\', '/').trim().trimStart('/').trimEnd('/')
+        if (cleaned.isEmpty()) {
+            return sendText(out, "400 Bad Request", "path required", keepAlive)
+        }
+        val baseDir = resolveSafeFile(cleaned) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        if (!baseDir.exists() || !baseDir.isDirectory) {
+            return sendJson(out, "[]", keepAlive)
+        }
+
+        val rootPath = storageRoot.path
+        val arr = JSONArray()
+        val stack = ArrayDeque<Pair<File, Int>>()
+        stack.addLast(baseDir to 0)
+        var count = 0
+        val maxEntries = 100_000
+
+        while (stack.isNotEmpty() && count < maxEntries) {
+            val (dir, depth) = stack.removeLast()
+            if (depth > 16) continue
+            val children = dir.listFiles() ?: continue
+            for (f in children) {
+                val name = f.name
+                if (name.startsWith(".") || name.startsWith(".pending-") || name.startsWith(".trashed-")) continue
+                if (f.isDirectory) {
+                    if (!name.equals("thumbnails", ignoreCase = true)) {
+                        stack.addLast(f to (depth + 1))
+                    }
+                } else if (f.isFile) {
+                    val full = f.path
+                    val rel = if (full.startsWith(rootPath + File.separator)) {
+                        full.substring(rootPath.length + 1).replace('\\', '/')
+                    } else {
+                        continue
+                    }
+                    arr.put(JSONObject().apply {
+                        put("rel_path", rel)
+                        put("size", f.length())
+                        put("mod_ms", f.lastModified())
+                    })
+                    count++
+                    if (count >= maxEntries) break
+                }
+            }
+        }
         sendJson(out, arr.toString(), keepAlive)
     }
 

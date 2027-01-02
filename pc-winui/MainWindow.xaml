@@ -479,6 +479,148 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Incremental Photo & Album Backup Card -->
+                    <Border
+                        Background="#10FFFFFF"
+                        BorderBrush="#16FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="14,12">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Grid.Column="0"
+                                    Glyph="&#xEB9F;"
+                                    FontSize="15"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                    <TextBlock Text="相册增量备份" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="13.5" />
+                                    <TextBlock
+                                        x:Name="BackupSummaryText"
+                                        Text="原样目录无损备份 · 断点续传防误删"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="BackupActionBtn"
+                                    Grid.Column="2"
+                                    Content="立即备份"
+                                    Background="#18FFFFFF"
+                                    BorderBrush="#24FFFFFF"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="10,4"
+                                    FontSize="11.5"
+                                    VerticalAlignment="Center"
+                                    Click="BackupActionBtn_Click" />
+                            </Grid>
+
+                            <StackPanel x:Name="BackupProgressPanel" Spacing="4" Visibility="Collapsed">
+                                <ProgressBar x:Name="BackupProgressBar" Minimum="0" Maximum="100" Value="0" />
+                                <TextBlock
+                                    x:Name="BackupProgressDetailText"
+                                    Text=""
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+
+                            <Grid>
+                                <TextBlock
+                                    x:Name="BackupDirBriefText"
+                                    Text="目标：-"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center"
+                                    TextTrimming="CharacterEllipsis"
+                                    Margin="0,0,12,0" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4">
+                                    <Button
+                                        Content="打开目录"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        CornerRadius="6"
+                                        Padding="8,3"
+                                        FontSize="11.5"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Click="OpenBackupDir_Click" />
+                                    <Button
+                                        x:Name="ToggleBackupCfgBtn"
+                                        Content="配置"
+                                        Background="#12FFFFFF"
+                                        BorderThickness="0"
+                                        CornerRadius="6"
+                                        Padding="10,3"
+                                        FontSize="11.5"
+                                        Click="ToggleBackupCfgBtn_Click" />
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel x:Name="BackupConfigPanel" Spacing="10" Visibility="Collapsed">
+                                <Border Height="1" Background="#14FFFFFF" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="备份存放目录（原样保留手机目录结构）" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                        <TextBlock
+                                            x:Name="BackupTargetDirText"
+                                            Text="-"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            FontFamily="Consolas"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button
+                                        Grid.Column="1"
+                                        Content="更改"
+                                        Background="#12FFFFFF"
+                                        BorderThickness="0"
+                                        CornerRadius="6"
+                                        Padding="10,4"
+                                        FontSize="11.5"
+                                        VerticalAlignment="Center"
+                                        Click="PickBackupDir_Click" />
+                                </Grid>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="连接后自动增量备份" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                        <TextBlock Text="手机每次连上电脑后自动拉取新增照片与视频" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoBackupToggle" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" Toggled="AutoBackupToggle_Toggled" />
+                                </Grid>
+
+                                <StackPanel Spacing="4">
+                                    <Grid>
+                                        <TextBlock Text="已选手机相册 / 目录" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Button
+                                            HorizontalAlignment="Right"
+                                            Content="刷新相册"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Padding="6,2"
+                                            FontSize="11"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Click="RefreshBackupAlbums_Click" />
+                                    </Grid>
+                                    <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="BackupAlbumsList" Spacing="4" Padding="0,0,8,0" />
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Security & Audit Card -->
                     <Border
                         Background="#10FFFFFF"

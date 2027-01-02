@@ -22,6 +22,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"phonesync-pc/internal/api"
+	"phonesync-pc/internal/backup"
 	"phonesync-pc/internal/clipboard"
 	"phonesync-pc/internal/config"
 	"phonesync-pc/internal/diag"
@@ -200,10 +201,38 @@ func cmdServe(cfg *config.Config) error {
 	// Z:\最近拍摄 (local hot cache), Z:\常用文件 (local), Z:\手机存储 (live Android /sdcard/ over mTLS 1.3).
 	phoneFS := webdav.NewPhoneFS(id, srv.ActivePeer)
 	localHub := api.NewEventHub()
+	backupMgr := backup.NewManager(
+		filepath.Dir(cfg.DBPath),
+		id,
+		st,
+		func() (string, string, []byte, bool) {
+			connected, peerID, peerIP, _ := srv.ActivePeerInfo()
+			if !connected || peerIP == "" {
+				return "", "", nil, false
+			}
+			cert, err := st.GetTrustedDeviceCert(peerID)
+			if err != nil {
+				return "", "", nil, false
+			}
+			return peerID, peerIP, cert, true
+		},
+		func(kind string) {
+			localHub.Notify("backup")
+			if kind == "config" || kind == "state" {
+				go srv.BroadcastBackupUpdated()
+			}
+		},
+	)
+	srv.SetExtraRoutes(func(mux *http.ServeMux) {
+		backupMgr.RegisterHTTPRoutes(mux, "/api/v1/backup", false)
+	})
 	srv.SetOnStateChange(func(kind string) {
 		if kind == "state" {
 			phoneFS.ClearCache()
 			go webdav.ForgetVFSCache()
+			if connected, _, _, _ := srv.ActivePeerInfo(); connected {
+				backupMgr.OnPeerConnected()
+			}
 		}
 		localHub.Notify(kind)
 	})
@@ -388,7 +417,7 @@ func cmdServe(cfg *config.Config) error {
 	}()
 	go func() {
 		log.Printf("[LocalAPI] http://%s", api.LocalAPIAddr)
-		if err := http.Serve(localLn, api.NewLocalHandler(cfg, id, hostName, st, srv, guard, &paused, localHub, shutdown)); err != nil {
+		if err := http.Serve(localLn, api.NewLocalHandler(cfg, id, hostName, st, srv, guard, &paused, localHub, backupMgr, shutdown)); err != nil {
 			log.Printf("[LocalAPI] stopped: %v", err)
 		}
 	}()

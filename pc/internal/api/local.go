@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"phonesync-pc/internal/autostart"
+	"phonesync-pc/internal/backup"
 	"phonesync-pc/internal/clipboard"
 	"phonesync-pc/internal/config"
 	"phonesync-pc/internal/diag"
@@ -103,6 +104,7 @@ func NewLocalHandler(
 	guard *clipboard.EchoGuard,
 	paused *atomic.Bool,
 	hub *EventHub,
+	backupMgr *backup.Manager,
 	onQuit func(),
 ) http.Handler {
 	mux := http.NewServeMux()
@@ -523,6 +525,10 @@ func NewLocalHandler(
 		})
 		writeJSON(w, http.StatusOK, report)
 	})
+
+	if backupMgr != nil {
+		backupMgr.RegisterHTTPRoutes(mux, "/api/backup", true)
+	}
 
 	mux.HandleFunc("/api/mount/open", func(w http.ResponseWriter, r *http.Request) {
 		_ = exec.Command("explorer.exe", cfg.MountDrive+`\`).Start()

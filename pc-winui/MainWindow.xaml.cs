@@ -117,6 +117,11 @@ public sealed partial class MainWindow : Window
     private bool _showPairWhenConnected;
     private bool _showFingerprintDetails;
     private bool _showAuditLogs;
+    private bool _showBackupConfig;
+    private bool _pickingFolder;
+    private bool _backupRunning;
+    private bool _suppressBackupToggles;
+    private BackupConfigDto _backupConfig = new();
     private bool _diagRunning;
     private string _lastDiagCopyText = "";
     private string _fullFingerprint = "";
@@ -196,6 +201,7 @@ public sealed partial class MainWindow : Window
         {
             if (e.WindowActivationState == WindowActivationState.Deactivated && _isVisible)
             {
+                if (_pickingFolder) return;
                 if (NowMs() - _lastShownMs < 300) return;
                 _lastBlurMs = NowMs();
                 HidePopover();
@@ -294,6 +300,13 @@ public sealed partial class MainWindow : Window
                             DispatcherQueue.TryEnqueue(async () =>
                             {
                                 if (_isVisible) await RefreshListAsync();
+                            });
+                        }
+                        else if (ev == "backup")
+                        {
+                            DispatcherQueue.TryEnqueue(async () =>
+                            {
+                                if (_isVisible && _isSettings) await RefreshBackupAsync();
                             });
                         }
                     }
@@ -833,6 +846,312 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
+    private async Task RefreshBackupAsync()
+    {
+        try
+        {
+            var cfg = await _http.GetFromJsonAsync<BackupConfigDto>("/api/backup/config");
+            if (cfg is not null)
+            {
+                cfg.SelectedPaths ??= [];
+                _backupConfig = cfg;
+                _suppressBackupToggles = true;
+                AutoBackupToggle.IsOn = cfg.AutoOnConnect;
+                _suppressBackupToggles = false;
+                BackupDirBriefText.Text = $"目标：{cfg.TargetDir}";
+                BackupTargetDirText.Text = cfg.TargetDir;
+                if (_showBackupConfig)
+                {
+                    SyncBackupAlbumCheckboxesInPlace();
+                }
+            }
+            var st = await _http.GetFromJsonAsync<BackupStatusDto>("/api/backup/status");
+            if (st is not null)
+            {
+                ApplyBackupStatusUi(st);
+            }
+        }
+        catch { }
+    }
+
+    private void ApplyBackupStatusUi(BackupStatusDto st)
+    {
+        _backupRunning = st.State is "scanning" or "running";
+        BackupActionBtn.Content = _backupRunning ? "取消" : "立即备份";
+        BackupProgressPanel.Visibility = _backupRunning ? Visibility.Visible : Visibility.Collapsed;
+
+        if (st.State == "scanning")
+        {
+            BackupProgressBar.IsIndeterminate = true;
+            BackupProgressDetailText.Text = string.IsNullOrWhiteSpace(st.CurrentFile) ? "正在扫描手机相册..." : st.CurrentFile;
+            BackupSummaryText.Text = "正在扫描手机相册清单...";
+            BackupSummaryText.Foreground = GetThemeBrush("AccentTextFillColorPrimaryBrush");
+        }
+        else if (st.State == "running")
+        {
+            BackupProgressBar.IsIndeterminate = st.TotalBytes <= 0 && st.TotalFiles <= 0;
+            double pct = st.TotalBytes > 0
+                ? Math.Clamp(st.CopiedBytes * 100.0 / st.TotalBytes, 0, 100)
+                : (st.TotalFiles > 0 ? Math.Clamp(st.CopiedFiles * 100.0 / st.TotalFiles, 0, 100) : 0);
+            BackupProgressBar.Value = pct;
+            var speedStr = st.SpeedBps > 0 ? $" · {FormatBytesSize(st.SpeedBps)}/s" : "";
+            var skipStr = st.SkippedFiles > 0 ? $" · 跳过 {st.SkippedFiles}" : "";
+            BackupProgressDetailText.Text = $"{st.CurrentFile} ({st.CopiedFiles}/{st.TotalFiles}{speedStr}{skipStr})";
+            BackupSummaryText.Text = $"正在备份 {st.CopiedFiles}/{st.TotalFiles} ({pct:F0}%)";
+            BackupSummaryText.Foreground = GetThemeBrush("AccentTextFillColorPrimaryBrush");
+        }
+        else if (st.State == "error")
+        {
+            BackupSummaryText.Text = string.IsNullOrWhiteSpace(st.Error) ? "备份失败" : $"备份失败：{st.Error}";
+            BackupSummaryText.Foreground = GetThemeBrush("SystemFillColorCriticalBrush");
+        }
+        else if (!string.IsNullOrWhiteSpace(st.LastSummary))
+        {
+            BackupSummaryText.Text = st.LastSummary;
+            BackupSummaryText.Foreground = st.State == "completed"
+                ? GetThemeBrush("SystemFillColorSuccessBrush")
+                : GetThemeBrush("TextFillColorSecondaryBrush");
+        }
+        else
+        {
+            BackupSummaryText.Text = $"已选 {(_backupConfig.SelectedPaths?.Count ?? 0)} 个相册 · 原样目录无损备份";
+            BackupSummaryText.Foreground = GetThemeBrush("TextFillColorSecondaryBrush");
+        }
+    }
+
+    private async void BackupActionBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_backupRunning)
+            {
+                await _http.PostAsync("/api/backup/cancel", null);
+                ShowToast("已请求取消备份");
+            }
+            else
+            {
+                using var resp = await _http.PostAsync("/api/backup/start", null);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var body = await resp.Content.ReadAsStringAsync();
+                    ShowToast(body.Contains("离线") ? "手机当前离线，请先连接" : "无法启动备份，请检查配置");
+                }
+            }
+            await RefreshBackupAsync();
+        }
+        catch
+        {
+            ShowToast("后台服务未响应");
+        }
+    }
+
+    private async void OpenBackupDir_Click(object sender, RoutedEventArgs e)
+    {
+        try { await _http.PostAsync("/api/backup/open", null); } catch { }
+    }
+
+    private async void ToggleBackupCfgBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _showBackupConfig = !_showBackupConfig;
+        BackupConfigPanel.Visibility = _showBackupConfig ? Visibility.Visible : Visibility.Collapsed;
+        ToggleBackupCfgBtn.Content = _showBackupConfig ? "收起" : "配置";
+        if (_showBackupConfig)
+        {
+            await RefreshBackupAsync();
+            await RefreshBackupAlbumsAsync();
+        }
+    }
+
+    private async void RefreshBackupAlbums_Click(object sender, RoutedEventArgs e)
+    {
+        int count = await RefreshBackupAlbumsAsync();
+        ShowToast(count > 0 ? $"已刷新 {count} 个手机相册" : "未获取到手机相册");
+    }
+
+    private void SyncBackupAlbumCheckboxesInPlace()
+    {
+        var selectedSet = new HashSet<string>(_backupConfig.SelectedPaths ?? [], StringComparer.OrdinalIgnoreCase);
+        var rendered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var child in BackupAlbumsList.Children)
+        {
+            if (child is CheckBox cb && cb.Tag is string relPath)
+            {
+                rendered.Add(relPath);
+                bool shouldCheck = selectedSet.Contains(relPath);
+                if (cb.IsChecked != shouldCheck)
+                {
+                    cb.IsChecked = shouldCheck;
+                }
+            }
+        }
+        // If phone added a new custom path not yet in the list, refresh the full list.
+        if (rendered.Count > 0 && selectedSet.Any(p => !rendered.Contains(p)))
+        {
+            _ = RefreshBackupAlbumsAsync();
+        }
+    }
+
+    private async Task<int> RefreshBackupAlbumsAsync()
+    {
+        BackupAlbumsList.Children.Clear();
+        BackupAlbumsList.Children.Add(new TextBlock
+        {
+            Text = "正在读取手机相册列表...",
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
+        });
+
+        List<RemoteAlbumDto> albums = [];
+        try
+        {
+            albums = await _diagHttp.GetFromJsonAsync<List<RemoteAlbumDto>>("/api/backup/albums") ?? [];
+        }
+        catch { }
+
+        var currentPaths = _backupConfig.SelectedPaths ?? [];
+        var selectedSet = new HashSet<string>(currentPaths, StringComparer.OrdinalIgnoreCase);
+        // Ensure any previously selected path (e.g. custom folder or while phone offline) stays visible.
+        foreach (var p in currentPaths)
+        {
+            if (!albums.Any(a => string.Equals(a.RelPath, p, StringComparison.OrdinalIgnoreCase)))
+            {
+                albums.Add(new RemoteAlbumDto { Name = p, RelPath = p });
+            }
+        }
+
+        BackupAlbumsList.Children.Clear();
+        if (albums.Count == 0)
+        {
+            BackupAlbumsList.Children.Add(new TextBlock
+            {
+                Text = "手机离线或未检测到相册，请连接手机后点击「刷新相册」",
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            return 0;
+        }
+
+        foreach (var a in albums)
+        {
+            var meta = (a.PhotoCount + a.VideoCount) > 0
+                ? $"{a.RelPath} · {a.PhotoCount + a.VideoCount} 项 · {FormatBytesSize(a.TotalBytes)}"
+                : a.RelPath;
+            var cb = new CheckBox
+            {
+                IsChecked = selectedSet.Contains(a.RelPath),
+                Tag = a.RelPath,
+                MinHeight = 28,
+                Padding = new Thickness(6, 2, 0, 2),
+                Content = new StackPanel
+                {
+                    Spacing = 0,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = a.Name,
+                            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                        },
+                        new TextBlock
+                        {
+                            Text = meta,
+                            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                            Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
+                            FontSize = 11
+                        }
+                    }
+                }
+            };
+            cb.Click += async (s, _) =>
+            {
+                if (s is not CheckBox box || box.Tag is not string relPath) return;
+                var list = new List<string>(_backupConfig.SelectedPaths ?? []);
+                list.RemoveAll(x => string.Equals(x, relPath, StringComparison.OrdinalIgnoreCase));
+                if (box.IsChecked == true) list.Add(relPath);
+                _backupConfig.SelectedPaths = list; // optimistic update for rapid clicks
+                await SaveBackupConfigAsync(selectedPaths: list);
+            };
+            BackupAlbumsList.Children.Add(cb);
+        }
+        return albums.Count;
+    }
+
+    private async void PickBackupDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _pickingFolder = true;
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, _hwnd);
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is not null && !string.IsNullOrWhiteSpace(folder.Path))
+            {
+                await SaveBackupConfigAsync(targetDir: folder.Path);
+                ShowToast("已更新备份目录");
+            }
+        }
+        catch
+        {
+            ShowToast("打开目录选择器失败");
+        }
+        finally
+        {
+            _pickingFolder = false;
+        }
+    }
+
+    private async void AutoBackupToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressBackupToggles) return;
+        _backupConfig.AutoOnConnect = AutoBackupToggle.IsOn;
+        await SaveBackupConfigAsync(autoOnConnect: AutoBackupToggle.IsOn);
+    }
+
+    private async Task SaveBackupConfigAsync(string? targetDir = null, List<string>? selectedPaths = null, bool? autoOnConnect = null)
+    {
+        try
+        {
+            // Send only the changed field(s) so toggling AutoOnConnect or changing TargetDir
+            // can never overwrite SelectedPaths with a stale/unloaded list.
+            var payload = new Dictionary<string, object>();
+            if (targetDir is not null) payload["targetDir"] = targetDir;
+            if (selectedPaths is not null) payload["selectedPaths"] = selectedPaths;
+            if (autoOnConnect is not null) payload["autoOnConnect"] = autoOnConnect.Value;
+            if (payload.Count == 0) return;
+
+            using var resp = await _http.PostAsJsonAsync("/api/backup/config", payload);
+            if (resp.IsSuccessStatusCode)
+            {
+                var updated = await resp.Content.ReadFromJsonAsync<BackupConfigDto>();
+                if (updated is not null)
+                {
+                    updated.SelectedPaths ??= [];
+                    _backupConfig = updated;
+                    BackupDirBriefText.Text = $"目标：{updated.TargetDir}";
+                    BackupTargetDirText.Text = updated.TargetDir;
+                    if (!_backupRunning)
+                    {
+                        BackupSummaryText.Text = $"已选 {updated.SelectedPaths.Count} 个相册 · 原样目录无损备份";
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static string FormatBytesSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return $"{kb:F1} KB";
+        double mb = kb / 1024.0;
+        if (mb < 1024) return $"{mb:F1} MB";
+        return $"{mb / 1024.0:F2} GB";
+    }
+
     private async void RunDiagBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_diagRunning) return;
@@ -1075,6 +1394,7 @@ public sealed partial class MainWindow : Window
         "device_revoke" => "已吊销设备信任",
         "clipboard_batch" => "收到手机批量剪贴板同步",
         "photo_pull" => "自动拉取新拍摄照片",
+        "photo_backup" => string.IsNullOrWhiteSpace(detail) ? "相册增量备份完成" : $"相册备份：{detail}",
         "init" => "初始化本机 mTLS 证书",
         _ => string.IsNullOrWhiteSpace(detail) ? eventType : $"{eventType}: {detail}"
     };
@@ -1267,6 +1587,7 @@ public sealed partial class MainWindow : Window
             _lastDevicesSig = "";
             _ = RefreshDevicesAsync();
             _ = RefreshStatusAsync();
+            _ = RefreshBackupAsync();
         }
         else
         {
@@ -1650,5 +1971,36 @@ public sealed partial class MainWindow : Window
         [JsonPropertyName("status")] public string Status { get; set; } = "ok";
         [JsonPropertyName("detail")] public string Detail { get; set; } = "";
         [JsonPropertyName("suggestion")] public string Suggestion { get; set; } = "";
+    }
+
+    private sealed class BackupConfigDto
+    {
+        [JsonPropertyName("targetDir")] public string TargetDir { get; set; } = "";
+        [JsonPropertyName("selectedPaths")] public List<string> SelectedPaths { get; set; } = [];
+        [JsonPropertyName("autoOnConnect")] public bool AutoOnConnect { get; set; }
+    }
+
+    private sealed class BackupStatusDto
+    {
+        [JsonPropertyName("state")] public string State { get; set; } = "idle";
+        [JsonPropertyName("currentFile")] public string CurrentFile { get; set; } = "";
+        [JsonPropertyName("totalFiles")] public int TotalFiles { get; set; }
+        [JsonPropertyName("copiedFiles")] public int CopiedFiles { get; set; }
+        [JsonPropertyName("skippedFiles")] public int SkippedFiles { get; set; }
+        [JsonPropertyName("failedFiles")] public int FailedFiles { get; set; }
+        [JsonPropertyName("totalBytes")] public long TotalBytes { get; set; }
+        [JsonPropertyName("copiedBytes")] public long CopiedBytes { get; set; }
+        [JsonPropertyName("speedBps")] public long SpeedBps { get; set; }
+        [JsonPropertyName("lastSummary")] public string LastSummary { get; set; } = "";
+        [JsonPropertyName("error")] public string Error { get; set; } = "";
+    }
+
+    private sealed class RemoteAlbumDto
+    {
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("rel_path")] public string RelPath { get; set; } = "";
+        [JsonPropertyName("photo_count")] public int PhotoCount { get; set; }
+        [JsonPropertyName("video_count")] public int VideoCount { get; set; }
+        [JsonPropertyName("total_bytes")] public long TotalBytes { get; set; }
     }
 }

@@ -41,6 +41,29 @@ data class PcFsEntry(
     val modTime: Long
 )
 
+data class PcBackupConfig(
+    val targetDir: String,
+    val selectedPaths: List<String>,
+    val autoOnConnect: Boolean
+)
+
+data class PcBackupStatus(
+    val state: String,
+    val currentFile: String,
+    val totalFiles: Int,
+    val copiedFiles: Int,
+    val skippedFiles: Int,
+    val failedFiles: Int,
+    val totalBytes: Long,
+    val copiedBytes: Long,
+    val speedBps: Long,
+    val lastBackupAt: Long,
+    val lastSummary: String,
+    val error: String
+) {
+    val isRunning: Boolean get() = state == "scanning" || state == "running"
+}
+
 /**
  * mTLS 1.3 HTTPS client for querying PC clipboard history and reading/writing PC disks.
  * Only works with an already-paired PC certificate pinned via DeviceIdentityManager.
@@ -425,4 +448,108 @@ class PcRemoteClient(
             }
         }
     }
+
+    fun fetchBackupConfig(pcIp: String): Result<PcBackupConfig> {
+        return runCatching {
+            val req = Request.Builder().url("${baseUrl(pcIp)}/api/v1/backup/config").get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                parseBackupConfig(JSONObject(resp.body?.string().orEmpty()))
+            }
+        }
+    }
+
+    fun updateBackupConfig(
+        pcIp: String,
+        selectedPaths: List<String>? = null,
+        autoOnConnect: Boolean? = null
+    ): Result<PcBackupConfig> {
+        return runCatching {
+            val bodyObj = JSONObject()
+            if (selectedPaths != null) {
+                val arr = JSONArray()
+                selectedPaths.forEach { arr.put(it) }
+                bodyObj.put("selectedPaths", arr)
+            }
+            if (autoOnConnect != null) {
+                bodyObj.put("autoOnConnect", autoOnConnect)
+            }
+            val req = Request.Builder()
+                .url("${baseUrl(pcIp)}/api/v1/backup/config")
+                .post(bodyObj.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                parseBackupConfig(JSONObject(resp.body?.string().orEmpty()))
+            }
+        }
+    }
+
+    fun fetchBackupStatus(pcIp: String): Result<PcBackupStatus> {
+        return runCatching {
+            val req = Request.Builder().url("${baseUrl(pcIp)}/api/v1/backup/status").get().build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                parseBackupStatus(JSONObject(resp.body?.string().orEmpty()))
+            }
+        }
+    }
+
+    fun startBackup(pcIp: String): Result<Unit> {
+        return runCatching {
+            val req = Request.Builder()
+                .url("${baseUrl(pcIp)}/api/v1/backup/start")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val errMsg = runCatching { JSONObject(resp.body?.string().orEmpty()).optString("error") }.getOrDefault("")
+                    error(errMsg.ifBlank { "HTTP ${resp.code}" })
+                }
+            }
+        }
+    }
+
+    fun cancelBackup(pcIp: String): Result<Unit> {
+        return runCatching {
+            val req = Request.Builder()
+                .url("${baseUrl(pcIp)}/api/v1/backup/cancel")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+            client().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            }
+        }
+    }
+
+    private fun parseBackupConfig(o: JSONObject): PcBackupConfig {
+        val list = mutableListOf<String>()
+        val arr = o.optJSONArray("selectedPaths")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i).trim()
+                if (s.isNotEmpty()) list.add(s)
+            }
+        }
+        return PcBackupConfig(
+            targetDir = o.optString("targetDir"),
+            selectedPaths = list,
+            autoOnConnect = o.optBoolean("autoOnConnect", false)
+        )
+    }
+
+    private fun parseBackupStatus(o: JSONObject): PcBackupStatus = PcBackupStatus(
+        state = o.optString("state", "idle"),
+        currentFile = o.optString("currentFile", ""),
+        totalFiles = o.optInt("totalFiles", 0),
+        copiedFiles = o.optInt("copiedFiles", 0),
+        skippedFiles = o.optInt("skippedFiles", 0),
+        failedFiles = o.optInt("failedFiles", 0),
+        totalBytes = o.optLong("totalBytes", 0L),
+        copiedBytes = o.optLong("copiedBytes", 0L),
+        speedBps = o.optLong("speedBps", 0L),
+        lastBackupAt = o.optLong("lastBackupAt", 0L),
+        lastSummary = o.optString("lastSummary", ""),
+        error = o.optString("error", "")
+    )
 }

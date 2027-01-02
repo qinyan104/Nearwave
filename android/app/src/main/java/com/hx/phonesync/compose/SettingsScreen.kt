@@ -57,7 +57,8 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     onWidgetHint: () -> Unit,
     onOpenConnLog: () -> Unit,
-    onOpenDiagnostics: () -> Unit
+    onOpenDiagnostics: () -> Unit,
+    onOpenBackup: () -> Unit
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
@@ -105,6 +106,11 @@ fun SettingsScreen(
                                 title = "电脑 IP 与重新配对",
                                 summary = if (pcIp.isNotEmpty()) "当前：$pcIp" else "未配置电脑 IP",
                                 onClick = onEditPcIp
+                            )
+                            ArrowPreference(
+                                title = "相册增量备份",
+                                summary = "按本机相册分类无损备份到电脑，保留原目录与断点续传",
+                                onClick = onOpenBackup
                             )
                             ArrowPreference(
                                 title = "网络一键体检",

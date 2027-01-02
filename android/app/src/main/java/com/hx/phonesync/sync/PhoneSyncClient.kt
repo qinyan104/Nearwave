@@ -293,6 +293,9 @@ class PhoneSyncClient(
                         "clipboard_updated" -> {
                             onClipboardUpdated()
                         }
+                        "backup_updated" -> {
+                            BackupSyncEvents.notifyChanged()
+                        }
                         "clipboard" -> {
                             val payload = json.optJSONObject("payload") ?: return
                             if (payload.optString("mime") != "text/plain") return

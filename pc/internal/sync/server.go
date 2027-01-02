@@ -69,6 +69,7 @@ type Server struct {
 	onClipboard        func(msg protocol.SyncMessage)
 	onPhotoNew         func(peerID, peerIP string, photo protocol.PhotoPayload)
 	onStateChange      func(kind string)
+	extraRoutes        func(mux *http.ServeMux)
 }
 
 func NewServer(id *security.DeviceIdentity, st *store.Store, guard *clipboard.EchoGuard, deviceName string) *Server {
@@ -89,6 +90,12 @@ func NewServer(id *security.DeviceIdentity, st *store.Store, guard *clipboard.Ec
 func (s *Server) SetOnStateChange(fn func(kind string)) {
 	s.mu.Lock()
 	s.onStateChange = fn
+	s.mu.Unlock()
+}
+
+func (s *Server) SetExtraRoutes(fn func(mux *http.ServeMux)) {
+	s.mu.Lock()
+	s.extraRoutes = fn
 	s.mu.Unlock()
 }
 
@@ -372,6 +379,12 @@ func (s *Server) SyncHandler() http.Handler {
 		},
 	})
 	s.registerRemoteAPIs(mux)
+	s.mu.Lock()
+	extra := s.extraRoutes
+	s.mu.Unlock()
+	if extra != nil {
+		extra(mux)
+	}
 	return mux
 }
 
@@ -763,13 +776,23 @@ func (s *Server) BroadcastClipboard(text string) error {
 // BroadcastClipboardUpdated pushes a lightweight hint over active WebSockets so connected
 // mobile clients refresh their clipboard tab immediately without periodic HTTP polling.
 func (s *Server) BroadcastClipboardUpdated() {
+	s.broadcastHint("clipboard_updated", "upd")
+}
+
+// BroadcastBackupUpdated pushes a lightweight hint over active WebSockets so connected
+// mobile clients immediately refresh backup album selections, toggles, and run state.
+func (s *Server) BroadcastBackupUpdated() {
+	s.broadcastHint("backup_updated", "bkp")
+}
+
+func (s *Server) broadcastHint(msgType, idPrefix string) {
 	var selfID string
 	if s.id != nil {
 		selfID = s.id.DeviceID
 	}
 	msg := protocol.SyncMessage{
-		Type:           "clipboard_updated",
-		ID:             fmt.Sprintf("upd-%d", time.Now().UnixNano()),
+		Type:           msgType,
+		ID:             fmt.Sprintf("%s-%d", idPrefix, time.Now().UnixNano()),
 		SourceDeviceID: selfID,
 		TimestampMs:    time.Now().UnixMilli(),
 	}
