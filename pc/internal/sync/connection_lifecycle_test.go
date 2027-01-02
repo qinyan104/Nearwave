@@ -104,8 +104,8 @@ func TestDisconnectDeviceSendsControlFrameAndMarksOffline(t *testing.T) {
 
 	waitUntil(t, 2*time.Second, func() bool {
 		ok, _, _, _ := srv.ActivePeerInfo()
-		return ok
-	}, "phone should be connected")
+		return ok && stateEvents.Load() >= 1
+	}, "phone should be connected and emit initial state event")
 
 	if _, _, ok := srv.ActivePeer(); !ok {
 		t.Fatal("expected ActivePeer() ok=true while connected")
@@ -135,9 +135,9 @@ func TestDisconnectDeviceSendsControlFrameAndMarksOffline(t *testing.T) {
 	if msg.Type != "disconnect" || msg.Reason != "manual" {
 		t.Fatalf("unexpected control frame: %+v", msg)
 	}
-	if stateEvents.Load() < 2 {
-		t.Fatalf("expected at least 2 state change notifications (connect+disconnect), got %d", stateEvents.Load())
-	}
+	waitUntil(t, 2*time.Second, func() bool {
+		return stateEvents.Load() >= 2
+	}, "expected at least 2 state change notifications (connect+disconnect)")
 }
 
 func TestHeartbeatReadTimeoutEvictsDeadPeer(t *testing.T) {
@@ -238,11 +238,8 @@ func TestBroadcastClipboardUpdatedAndAuditLogs(t *testing.T) {
 		t.Fatalf("expected clipboard_updated, got %q", msg.Type)
 	}
 
-	logs, err := srv.store.ListAuditLogs(10)
-	if err != nil {
-		t.Fatalf("ListAuditLogs failed: %v", err)
-	}
-	if len(logs) == 0 || logs[0].EventType != "ws_connect" {
-		t.Fatalf("expected newest audit log ws_connect, got %+v", logs)
-	}
+	waitUntil(t, 2*time.Second, func() bool {
+		logs, err := srv.store.ListAuditLogs(10)
+		return err == nil && len(logs) > 0 && logs[0].EventType == "ws_connect"
+	}, "expected newest audit log ws_connect")
 }
