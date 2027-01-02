@@ -755,19 +755,35 @@ public sealed partial class MainWindow : Window
 
     private FrameworkElement BuildDeviceVisual(string? platform, bool online)
     {
-        // Minimalist Windows 11 Fluent 2 monochrome glyph tile (consistent with Settings icon language)
+        var p = (platform ?? "").Trim().ToLowerInvariant();
+        bool isPhone = string.IsNullOrEmpty(p) || p.Contains("android") || p.Contains("ios") || p.Contains("phone") || p.Contains("mobile");
+        var assetName = isPhone ? "device_phone_qingxue.png" : "device_laptop.png";
+        var assetPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", assetName);
+
+        if (System.IO.File.Exists(assetPath))
+        {
+            return new Image
+            {
+                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+                {
+                    DecodePixelHeight = 128,
+                    UriSource = new Uri(assetPath)
+                },
+                Width = 46,
+                Height = 58,
+                Stretch = Stretch.Uniform,
+                Opacity = online ? 1.0 : 0.42,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
+        // Fallback minimalist Fluent 2 glyph if asset file is absent
         return new Border
         {
             Width = 40,
             Height = 40,
             CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(online
-                ? Windows.UI.Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)
-                : Windows.UI.Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF)),
-            BorderBrush = new SolidColorBrush(online
-                ? Windows.UI.Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)
-                : Windows.UI.Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
             VerticalAlignment = VerticalAlignment.Center,
             Child = new FontIcon
             {

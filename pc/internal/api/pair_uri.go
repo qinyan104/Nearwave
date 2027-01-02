@@ -150,8 +150,8 @@ func EncodePairQRPNG(uri string, size int) ([]byte, error) {
 	return qrcode.Encode(uri, qrcode.Medium, size)
 }
 
-// EncodePairQRGlassPNG renders a 512px anti-aliased liquid-connected QR code with a
-// translucent sky-blue-to-frosted-white gradient and centered Nearwave twin-squircle wave emblem.
+// EncodePairQRGlassPNG renders a 512px anti-aliased liquid-connected QR code in
+// translucent frosted white with a centered Nearwave twin-squircle wave emblem.
 // Uses High (30%) error correction so the centered emblem leaves generous scan margin.
 func EncodePairQRGlassPNG(uri string, size int) ([]byte, error) {
 	if strings.TrimSpace(uri) == "" {
@@ -173,7 +173,7 @@ func EncodePairQRGlassPNG(uri string, size int) ([]byte, error) {
 
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	cell := float64(size) / float64(n)
-	const maxAlpha = 212.0 // ~83% frosted translucency (lets Acrylic breathe through while scanning reliably)
+	const maxAlpha = 198.0 // ~78% pure translucent frosted white (lets Acrylic softly breathe through)
 
 	// Carve a centered ~21% square clearance for the Nearwave emblem (~4.4% area, well within 30% High ECC).
 	centerHalf := float64(n) * 0.115
@@ -193,29 +193,6 @@ func EncodePairQRGlassPNG(uri string, size int) ([]byte, error) {
 			return false
 		}
 		return bm[r][c]
-	}
-
-	// Diagonal frosted sky-blue (#7DD3FC) -> ice pearl (#CCECFF) -> silky white (#F8FBFF)
-	gradRGB := func(x, y int) (uint8, uint8, uint8) {
-		t := (float64(x) + float64(y)) / (2.0 * float64(size))
-		if t < 0 {
-			t = 0
-		} else if t > 1 {
-			t = 1
-		}
-		var r, g, b float64
-		if t < 0.55 {
-			u := t / 0.55
-			r = 125 + (204-125)*u
-			g = 211 + (236-211)*u
-			b = 252 + (255-252)*u
-		} else {
-			u := (t - 0.55) / 0.45
-			r = 204 + (248-204)*u
-			g = 236 + (251-236)*u
-			b = 255
-		}
-		return uint8(math.Round(r)), uint8(math.Round(g)), uint8(math.Round(b))
 	}
 
 	// Signed distance to a rounded box with independent per-corner radii (rTL, rTR, rBR, rBL).
@@ -253,8 +230,7 @@ func EncodePairQRGlassPNG(uri string, size int) ([]byte, error) {
 		a := uint8(math.Round(cov * maxAlpha * alphaScale))
 		cur := img.NRGBAAt(x, y)
 		if a > cur.A {
-			r, g, b := gradRGB(x, y)
-			img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: a})
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: a})
 		}
 	}
 
