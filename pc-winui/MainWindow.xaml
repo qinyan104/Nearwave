@@ -639,7 +639,7 @@
                     Padding="8,4" />
                 <TextBlock
                     x:Name="SettingsVersionText"
-                    Text="Nearwave 0.2.3"
+                    Text="Nearwave 0.3.0"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
                     Margin="0,0,8,0"

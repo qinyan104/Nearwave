@@ -1,4 +1,4 @@
-# Nearwave（咫尺）通信与安全协议约定（v0.2.3）
+# Nearwave（咫尺）通信与安全协议约定（v0.3.0）
 
 本文档记录 **Windows PC（Go Daemon + WinUI 3 托盘面板）** 与 **Android（Kotlin + Jetpack Compose + MIUIX）** 之间当前实际运行的端口、安全、心跳、断线对称控制、剪贴板、配对、壁纸与文件接口约定。
 
