@@ -103,6 +103,7 @@ enum class SettingsSubPage(val topTitle: String) {
     NONE(""),
     THEME("主题设置"),
     CONNLOG("连接记录"),
+    DIAGNOSTICS("网络一键体检"),
     ABOUT("关于")
 }
 
@@ -366,7 +367,8 @@ fun PhoneSyncApp(
                         onOpenThemeSettings = { onSetSettingsSubPage(SettingsSubPage.THEME) },
                         onOpenAbout = { onSetSettingsSubPage(SettingsSubPage.ABOUT) },
                         onWidgetHint = onWidgetHint,
-                        onOpenConnLog = { onSetSettingsSubPage(SettingsSubPage.CONNLOG) }
+                        onOpenConnLog = { onSetSettingsSubPage(SettingsSubPage.CONNLOG) },
+                        onOpenDiagnostics = { onSetSettingsSubPage(SettingsSubPage.DIAGNOSTICS) }
                     )
                 }
             }
@@ -447,6 +449,12 @@ fun PhoneSyncApp(
                     SettingsSubPage.CONNLOG -> ConnLogScreen(
                         enableBlur = enableBlur,
                         isDark = isDark,
+                        onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
+                    )
+                    SettingsSubPage.DIAGNOSTICS -> DiagnosticsScreen(
+                        enableBlur = enableBlur,
+                        isDark = isDark,
+                        pcIp = pcIp,
                         onBack = { onSetSettingsSubPage(SettingsSubPage.NONE) }
                     )
                     SettingsSubPage.ABOUT -> AboutScreen(

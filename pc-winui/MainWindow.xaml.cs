@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
 
     private readonly Action _onQuit;
     private readonly HttpClient _http = new() { BaseAddress = new Uri(App.ApiBase), Timeout = TimeSpan.FromSeconds(2) };
+    private readonly HttpClient _diagHttp = new() { BaseAddress = new Uri(App.ApiBase), Timeout = TimeSpan.FromSeconds(8) };
     private readonly HttpClient _sseHttp = new() { BaseAddress = new Uri(App.ApiBase), Timeout = Timeout.InfiniteTimeSpan };
     private readonly CancellationTokenSource _sseCts = new();
     private readonly ObservableCollection<ClipboardItemVm> _items = [];
@@ -116,6 +117,8 @@ public sealed partial class MainWindow : Window
     private bool _showPairWhenConnected;
     private bool _showFingerprintDetails;
     private bool _showAuditLogs;
+    private bool _diagRunning;
+    private string _lastDiagCopyText = "";
     private string _fullFingerprint = "";
     private bool _suppressToggles;
     private string _filterSource = "all";
@@ -240,6 +243,7 @@ public sealed partial class MainWindow : Window
             _sseCts.Cancel();
             _sseCts.Dispose();
             _sseHttp.Dispose();
+            _diagHttp.Dispose();
             _pollTimer.Stop();
             _toastTimer.Stop();
             _searchTimer.Stop();
@@ -827,6 +831,174 @@ public sealed partial class MainWindow : Window
             _ = Phone3DTurntableView.ApplyPeerWallpaperAsync(bytes);
         }
         catch { }
+    }
+
+    private async void RunDiagBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_diagRunning) return;
+        _diagRunning = true;
+        RunDiagBtn.IsEnabled = false;
+        RunDiagBtn.Content = "检测中...";
+        DiagSummaryText.Text = "正在检测网卡、TUN 代理、防火墙与手机链路...";
+        DiagSummaryText.Foreground = GetThemeBrush("TextFillColorSecondaryBrush");
+        DiagResultsPanel.Visibility = Visibility.Visible;
+        DiagResultsPanel.Children.Clear();
+        DiagResultsPanel.Children.Add(new TextBlock
+        {
+            Text = "正在执行 7 项局域网链路体检，请稍候...",
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
+        });
+
+        try
+        {
+            var report = await _diagHttp.GetFromJsonAsync<DiagReportDto>("/api/diagnostics");
+            if (report is null)
+            {
+                DiagSummaryText.Text = "体检接口返回空结果";
+                DiagResultsPanel.Children.Clear();
+                return;
+            }
+            RenderDiagReport(report);
+        }
+        catch (Exception ex)
+        {
+            DiagSummaryText.Text = "体检失败：后台服务未响应";
+            DiagSummaryText.Foreground = GetThemeBrush("SystemFillColorCriticalBrush");
+            DiagResultsPanel.Children.Clear();
+            DiagResultsPanel.Children.Add(new TextBlock
+            {
+                Text = ex.Message,
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+        finally
+        {
+            _diagRunning = false;
+            RunDiagBtn.IsEnabled = true;
+            RunDiagBtn.Content = "重测";
+        }
+    }
+
+    private void RenderDiagReport(DiagReportDto report)
+    {
+        DiagSummaryText.Text = $"{report.Summary}（{report.DurationMs} ms）";
+        DiagSummaryText.Foreground = report.Overall switch
+        {
+            "error" => GetThemeBrush("SystemFillColorCriticalBrush"),
+            "warn" => GetThemeBrush("SystemFillColorCautionBrush"),
+            _ => GetThemeBrush("SystemFillColorSuccessBrush")
+        };
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Nearwave 网络体检 [{report.Overall.ToUpperInvariant()}] ({report.DurationMs} ms) — {report.Summary}");
+
+        DiagResultsPanel.Children.Clear();
+        foreach (var chk in report.Checks)
+        {
+            sb.AppendLine($"[{chk.Status.ToUpperInvariant()}] {chk.Title}: {chk.Detail}");
+            if (!string.IsNullOrWhiteSpace(chk.Suggestion))
+            {
+                sb.AppendLine($"  建议: {chk.Suggestion}");
+            }
+
+            var dotBrush = chk.Status switch
+            {
+                "error" => GetThemeBrush("SystemFillColorCriticalBrush"),
+                "warn" => GetThemeBrush("SystemFillColorCautionBrush"),
+                _ => GetThemeBrush("SystemFillColorSuccessBrush")
+            };
+
+            var itemBox = new StackPanel { Spacing = 2 };
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            header.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = dotBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            header.Children.Add(new TextBlock
+            {
+                Text = chk.Title,
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = GetThemeBrush("TextFillColorPrimaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            itemBox.Children.Add(header);
+
+            itemBox.Children.Add(new TextBlock
+            {
+                Text = chk.Detail,
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = GetThemeBrush("TextFillColorSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(12, 0, 0, 0)
+            });
+
+            if (!string.IsNullOrWhiteSpace(chk.Suggestion))
+            {
+                itemBox.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x16, 0xFF, 0xB9, 0x00)),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x28, 0xFF, 0xB9, 0x00)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(12, 2, 0, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "建议：" + chk.Suggestion,
+                        Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                        Foreground = GetThemeBrush("TextFillColorPrimaryBrush"),
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                });
+            }
+            DiagResultsPanel.Children.Add(itemBox);
+        }
+
+        _lastDiagCopyText = sb.ToString().TrimEnd();
+        var actionRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(12, 4, 0, 0)
+        };
+        var copyBtn = new Button
+        {
+            Content = "复制体检报告",
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 4, 10, 4),
+            FontSize = 11.5
+        };
+        copyBtn.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(_lastDiagCopyText)) return;
+            var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            pkg.SetText(_lastDiagCopyText);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+            ShowToast("已复制体检报告");
+        };
+        var hideBtn = new Button
+        {
+            Content = "收起",
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 4, 8, 4),
+            FontSize = 11.5,
+            Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
+        };
+        hideBtn.Click += (_, _) => DiagResultsPanel.Visibility = Visibility.Collapsed;
+        actionRow.Children.Add(copyBtn);
+        actionRow.Children.Add(hideBtn);
+        DiagResultsPanel.Children.Add(actionRow);
     }
 
     private async void ToggleAuditBtn_Click(object sender, RoutedEventArgs e)
@@ -1460,5 +1632,23 @@ public sealed partial class MainWindow : Window
         [JsonPropertyName("deviceId")] public string DeviceID { get; set; } = "";
         [JsonPropertyName("detail")] public string Detail { get; set; } = "";
         [JsonPropertyName("createdAt")] public long CreatedAt { get; set; }
+    }
+
+    private sealed class DiagReportDto
+    {
+        [JsonPropertyName("generatedAt")] public long GeneratedAt { get; set; }
+        [JsonPropertyName("durationMs")] public long DurationMs { get; set; }
+        [JsonPropertyName("overall")] public string Overall { get; set; } = "ok";
+        [JsonPropertyName("summary")] public string Summary { get; set; } = "";
+        [JsonPropertyName("checks")] public List<DiagCheckDto> Checks { get; set; } = [];
+    }
+
+    private sealed class DiagCheckDto
+    {
+        [JsonPropertyName("id")] public string ID { get; set; } = "";
+        [JsonPropertyName("title")] public string Title { get; set; } = "";
+        [JsonPropertyName("status")] public string Status { get; set; } = "ok";
+        [JsonPropertyName("detail")] public string Detail { get; set; } = "";
+        [JsonPropertyName("suggestion")] public string Suggestion { get; set; } = "";
     }
 }

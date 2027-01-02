@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"phonesync-pc/internal/api"
 	"phonesync-pc/internal/clipboard"
 	"phonesync-pc/internal/config"
+	"phonesync-pc/internal/diag"
 	"phonesync-pc/internal/discovery"
 	"phonesync-pc/internal/protocol"
 	"phonesync-pc/internal/security"
@@ -81,6 +83,8 @@ func main() {
 		if err := cmdHistory(cfg, query); err != nil {
 			log.Fatalf("history failed: %v", err)
 		}
+	case "diag":
+		cmdDiag(cfg)
 	case "selftest":
 		if err := cmdSelfTest(); err != nil {
 			log.Fatalf("selftest failed: %v", err)
@@ -102,6 +106,7 @@ func printUsage() {
 	fmt.Println("  unmount           Unmount Z:")
 	fmt.Println("  gateways          Print detected IPv4 default gateways (hotspot phone probe)")
 	fmt.Println("  history [query]   Search local SQLite clipboard history")
+	fmt.Println("  diag              Run one-click local network & link diagnostics")
 	fmt.Println("  selftest          Run offline mTLS + pairing + WS + SQLite + EchoGuard + WebDAV tests")
 }
 
@@ -422,6 +427,39 @@ func cmdHistory(cfg *config.Config, query string) error {
 		fmt.Printf("[%s] (%s) %s\n", ts, it.SourceDeviceID, it.TextContent)
 	}
 	return nil
+}
+
+func cmdDiag(cfg *config.Config) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// Prefer live daemon API so connected peer & Z:\ mount mode reflect running state.
+	client := &http.Client{Timeout: 4 * time.Second}
+	if resp, err := client.Get("http://" + api.LocalAPIAddr + "/api/diagnostics"); err == nil {
+		defer resp.Body.Close()
+		var rep diag.Report
+		if resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&rep) == nil {
+			printDiagReport(rep)
+			return
+		}
+	}
+	rep := diag.Run(ctx, diag.Deps{Config: cfg})
+	printDiagReport(rep)
+}
+
+func printDiagReport(rep diag.Report) {
+	fmt.Printf("Nearwave 网络体检 [%s] (%d ms) — %s\n", strings.ToUpper(string(rep.Overall)), rep.DurationMs, rep.Summary)
+	for _, c := range rep.Checks {
+		tag := "OK  "
+		if c.Status == diag.StatusWarn {
+			tag = "WARN"
+		} else if c.Status == diag.StatusError {
+			tag = "ERR "
+		}
+		fmt.Printf("[%s] %s: %s\n", tag, c.Title, c.Detail)
+		if c.Suggestion != "" {
+			fmt.Printf("       -> %s\n", c.Suggestion)
+		}
+	}
 }
 
 func cmdSelfTest() error {

@@ -56,7 +56,8 @@ fun SettingsScreen(
     onOpenThemeSettings: () -> Unit,
     onOpenAbout: () -> Unit,
     onWidgetHint: () -> Unit,
-    onOpenConnLog: () -> Unit
+    onOpenConnLog: () -> Unit,
+    onOpenDiagnostics: () -> Unit
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
@@ -104,6 +105,11 @@ fun SettingsScreen(
                                 title = "电脑 IP 与重新配对",
                                 summary = if (pcIp.isNotEmpty()) "当前：$pcIp" else "未配置电脑 IP",
                                 onClick = onEditPcIp
+                            )
+                            ArrowPreference(
+                                title = "网络一键体检",
+                                summary = "检测 Wi-Fi 频段、VPN 干扰、保活与电脑端口延迟",
+                                onClick = onOpenDiagnostics
                             )
                             ArrowPreference(
                                 title = "连接记录",

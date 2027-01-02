@@ -15,6 +15,7 @@ import (
 	"phonesync-pc/internal/autostart"
 	"phonesync-pc/internal/clipboard"
 	"phonesync-pc/internal/config"
+	"phonesync-pc/internal/diag"
 	"phonesync-pc/internal/security"
 	"phonesync-pc/internal/store"
 	syncsrv "phonesync-pc/internal/sync"
@@ -511,6 +512,16 @@ func NewLocalHandler(
 			})
 		}
 		writeJSON(w, http.StatusOK, out)
+	})
+
+	mux.HandleFunc("/api/diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		report := diag.Run(r.Context(), diag.Deps{
+			Config: cfg,
+			ID:     id,
+			Store:  st,
+			Server: srv,
+		})
+		writeJSON(w, http.StatusOK, report)
 	})
 
 	mux.HandleFunc("/api/mount/open", func(w http.ResponseWriter, r *http.Request) {
