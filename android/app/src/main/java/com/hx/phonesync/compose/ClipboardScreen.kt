@@ -27,7 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Archive
@@ -180,9 +182,9 @@ fun ClipboardScreen(
                     contentPadding = innerPadding,
                     overscrollEffect = null
                 ) {
-                    item {
+                    item(key = "clip_header") {
                         Column(
-                            modifier = Modifier.padding(top = 8.dp),
+                            modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             TextField(
@@ -218,226 +220,244 @@ fun ClipboardScreen(
                                 selectedIndex = filterTabs.indexOfFirst { it.first == filter }.coerceAtLeast(0),
                                 onSelect = { idx -> onFilterChange(filterTabs[idx].first) }
                             )
+                        }
+                    }
 
-                            if (displayedItems.isEmpty()) {
-                                Card(modifier = Modifier.fillMaxWidth()) {
-                                    when {
-                                        !online && filter == "pc" -> EmptyStateBlock(
-                                            symbol = MiuixIcons.Symbol.WifiOff,
-                                            title = "电脑当前未连接",
-                                            subtitle = "连接电脑后即可查看 Windows 剪贴板历史"
-                                        )
-                                        query.isNotEmpty() -> EmptyStateBlock(
-                                            symbol = MiuixIcons.Symbol.Search,
-                                            title = "未找到匹配记录",
-                                            subtitle = "换个关键词试试看"
-                                        )
-                                        else -> EmptyStateBlock(
-                                            symbol = MiuixIcons.Symbol.Clipboard,
-                                            title = "暂无剪贴板记录",
-                                            subtitle = "复制文本、截图或文件后将实时同步到这里"
-                                        )
-                                    }
+                    if (displayedItems.isEmpty()) {
+                        item(key = "clip_empty") {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                when {
+                                    !online && filter == "pc" -> EmptyStateBlock(
+                                        symbol = MiuixIcons.Symbol.WifiOff,
+                                        title = "电脑当前未连接",
+                                        subtitle = "连接电脑后即可查看 Windows 剪贴板历史"
+                                    )
+                                    query.isNotEmpty() -> EmptyStateBlock(
+                                        symbol = MiuixIcons.Symbol.Search,
+                                        title = "未找到匹配记录",
+                                        subtitle = "换个关键词试试看"
+                                    )
+                                    else -> EmptyStateBlock(
+                                        symbol = MiuixIcons.Symbol.Clipboard,
+                                        title = "暂无剪贴板记录",
+                                        subtitle = "复制文本、截图或文件后将实时同步到这里"
+                                    )
                                 }
-                            } else {
-                                Card(modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        displayedItems.forEachIndexed { idx, entry ->
-                                            val isImage = entry.mime.startsWith("image/", ignoreCase = true)
-                                            val isFile = entry.mime.equals("file/ref", ignoreCase = true)
-                                            val tagColor = if (entry.isPhone) NearwavePalette.phoneTag(isDark) else NearwavePalette.pcTag(isDark)
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = displayedItems,
+                            key = { idx, entry -> "${entry.id}_${entry.isPhone}_$idx" }
+                        ) { idx, entry ->
+                            val isFirst = idx == 0
+                            val isLast = idx == displayedItems.lastIndex
+                            val shape = RoundedCornerShape(
+                                topStart = if (isFirst) 16.dp else 0.dp,
+                                topEnd = if (isFirst) 16.dp else 0.dp,
+                                bottomStart = if (isLast) 16.dp else 0.dp,
+                                bottomEnd = if (isLast) 16.dp else 0.dp
+                            )
+                            val isImage = entry.mime.startsWith("image/", ignoreCase = true)
+                            val isFile = entry.mime.equals("file/ref", ignoreCase = true)
+                            val tagColor = if (entry.isPhone) NearwavePalette.phoneTag(isDark) else NearwavePalette.pcTag(isDark)
 
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .combinedClickable(
-                                                        onClick = { onItemTap(entry) },
-                                                        onLongClick = {
-                                                            if (online && entry.id > 0L) {
-                                                                selectedItem = entry
-                                                                showActionDialog.value = true
-                                                            }
-                                                        }
-                                                    )
-                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    when {
-                                                        isImage -> {
-                                                            var bmp by remember(entry.id) { mutableStateOf<Bitmap?>(null) }
-                                                            var failed by remember(entry.id) { mutableStateOf(false) }
-                                                            LaunchedEffect(entry.id) {
-                                                                val diskFile = File(thumbDir, "${entry.id}.jpg")
-                                                                if (diskFile.exists() && diskFile.length() > 0L) {
-                                                                    val decoded = runCatching { BitmapFactory.decodeFile(diskFile.absolutePath) }.getOrNull()
-                                                                    bmp = decoded
-                                                                    if (decoded == null) failed = true
-                                                                } else {
-                                                                    loadThumbBytes(entry.id, diskFile) { loaded ->
-                                                                        bmp = loaded
-                                                                        if (loaded == null) failed = true
-                                                                    }
-                                                                }
-                                                            }
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .height(if (failed && bmp == null) 56.dp else 148.dp)
-                                                                    .squircleClip(14.dp)
-                                                                    .background(colors.surfaceVariant),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                bmp?.let {
-                                                                    Image(
-                                                                        bitmap = it.asImageBitmap(),
-                                                                        contentDescription = entry.text,
-                                                                        contentScale = ContentScale.Fit,
-                                                                        modifier = Modifier.fillMaxSize()
-                                                                    )
-                                                                } ?: Text(
-                                                                    text = if (failed) "${entry.text}（文件已离线或已移动）" else entry.text,
-                                                                    fontSize = 12.sp,
-                                                                    color = colors.onSurfaceVariantSummary,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis,
-                                                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        isFile -> {
-                                                            val ext = entry.text.substringAfterLast('.', "").uppercase(Locale.US)
-                                                            val (icon, tint) = fileIconAndColor(ext, entry.sizeBytes)
-                                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                MiuixIconBadge(icon, tint, size = 38)
-                                                                Spacer(Modifier.width(12.dp))
-                                                                Column(Modifier.weight(1f)) {
-                                                                    Text(
-                                                                        text = entry.text,
-                                                                        fontSize = 15.sp,
-                                                                        fontWeight = FontWeight.Medium,
-                                                                        maxLines = 1,
-                                                                        overflow = TextOverflow.Ellipsis,
-                                                                        color = colors.onSurface
-                                                                    )
-                                                                    Text(
-                                                                        text = if (ext.isEmpty() && entry.sizeBytes == 0L) "文件夹"
-                                                                        else "${if (ext.isEmpty()) "文件" else ext} · ${formatSize(entry.sizeBytes)}",
-                                                                        fontSize = 12.sp,
-                                                                        color = colors.onSurfaceVariantSummary
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                        else -> {
-                                                            Text(
-                                                                text = entry.text,
-                                                                fontSize = 14.5.sp,
-                                                                lineHeight = 20.sp,
-                                                                maxLines = 3,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                color = colors.onSurface
-                                                            )
-                                                        }
-                                                    }
-
-                                                    Row(
-                                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        if (filter == "all") {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .clip(CircleShape)
-                                                                    .background(tagColor.copy(alpha = 0.13f))
-                                                                    .padding(horizontal = 7.dp, vertical = 1.5.dp)
-                                                            ) {
-                                                                Text(
-                                                                    text = if (entry.isPhone) "手机" else "电脑",
-                                                                    fontSize = 10.5.sp,
-                                                                    fontWeight = FontWeight.Medium,
-                                                                    color = tagColor
-                                                                )
-                                                            }
-                                                        }
-                                                        if (entry.updatedAt > 0L) {
-                                                            Text(
-                                                                text = formatClipRelativeTime(entry.updatedAt),
-                                                                fontSize = 11.5.sp,
-                                                                color = colors.onSurfaceVariantSummary
-                                                            )
-                                                        }
-                                                        if (entry.pinned) {
-                                                            Row(
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                            ) {
-                                                                Symbol(
-                                                                    symbol = MiuixIcons.Symbol.PinFill,
-                                                                    contentDescription = null,
-                                                                    tint = colors.primary,
-                                                                    modifier = Modifier.size(12.dp)
-                                                                )
-                                                                Text(
-                                                                    text = "已置顶",
-                                                                    fontSize = 11.5.sp,
-                                                                    color = colors.primary,
-                                                                    fontWeight = FontWeight.Medium
-                                                                )
-                                                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(colors.surfaceContainer)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            onClick = { onItemTap(entry) },
+                                            onLongClick = {
+                                                if (online && entry.id > 0L) {
+                                                    selectedItem = entry
+                                                    showActionDialog.value = true
+                                                }
+                                            }
+                                        )
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        when {
+                                            isImage -> {
+                                                var bmp by remember(entry.id) { mutableStateOf<Bitmap?>(null) }
+                                                var failed by remember(entry.id) { mutableStateOf(false) }
+                                                LaunchedEffect(entry.id) {
+                                                    val diskFile = File(thumbDir, "${entry.id}.jpg")
+                                                    if (diskFile.exists() && diskFile.length() > 0L) {
+                                                        val decoded = runCatching { BitmapFactory.decodeFile(diskFile.absolutePath) }.getOrNull()
+                                                        bmp = decoded
+                                                        if (decoded == null) failed = true
+                                                    } else {
+                                                        loadThumbBytes(entry.id, diskFile) { loaded ->
+                                                            bmp = loaded
+                                                            if (loaded == null) failed = true
                                                         }
                                                     }
                                                 }
-
-                                                // Dedicated one-tap Copy / Download button for immediate clarity
-                                                if (!isImage) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(34.dp)
-                                                            .squircleClip(10.dp)
-                                                            .background(colors.surfaceVariant)
-                                                            .clickable { onCopy(entry) },
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Symbol(
-                                                            symbol = MiuixIcons.Symbol.Copy,
-                                                            contentDescription = "复制",
-                                                            tint = colors.onSurface,
-                                                            modifier = Modifier.size(16.dp)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(if (failed && bmp == null) 56.dp else 148.dp)
+                                                        .squircleClip(14.dp)
+                                                        .background(colors.surfaceVariant),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    bmp?.let {
+                                                        Image(
+                                                            bitmap = it.asImageBitmap(),
+                                                            contentDescription = entry.text,
+                                                            contentScale = ContentScale.Fit,
+                                                            modifier = Modifier.fillMaxSize()
                                                         )
-                                                    }
-                                                } else if (online && entry.id > 0L) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(34.dp)
-                                                            .squircleClip(10.dp)
-                                                            .background(colors.surfaceVariant)
-                                                            .clickable { onDownload(entry) },
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Symbol(
-                                                            symbol = MiuixIcons.Symbol.Download,
-                                                            contentDescription = "保存图片",
-                                                            tint = colors.onSurface,
-                                                            modifier = Modifier.size(16.dp)
+                                                    } ?: Text(
+                                                        text = if (failed) "${entry.text}（文件已离线或已移动）" else entry.text,
+                                                        fontSize = 12.sp,
+                                                        color = colors.onSurfaceVariantSummary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                                    )
+                                                }
+                                            }
+                                            isFile -> {
+                                                val ext = entry.text.substringAfterLast('.', "").uppercase(Locale.US)
+                                                val (icon, tint) = fileIconAndColor(ext, entry.sizeBytes)
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    MiuixIconBadge(icon, tint, size = 38)
+                                                    Spacer(Modifier.width(12.dp))
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = entry.text,
+                                                            fontSize = 15.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            color = colors.onSurface
+                                                        )
+                                                        Text(
+                                                            text = if (ext.isEmpty() && entry.sizeBytes == 0L) "文件夹"
+                                                            else "${if (ext.isEmpty()) "文件" else ext} · ${formatSize(entry.sizeBytes)}",
+                                                            fontSize = 12.sp,
+                                                            color = colors.onSurfaceVariantSummary
                                                         )
                                                     }
                                                 }
                                             }
-                                            if (idx < displayedItems.lastIndex) {
-                                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                            else -> {
+                                                Text(
+                                                    text = entry.text,
+                                                    fontSize = 14.5.sp,
+                                                    lineHeight = 20.sp,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = colors.onSurface
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (filter == "all") {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(tagColor.copy(alpha = 0.13f))
+                                                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (entry.isPhone) "手机" else "电脑",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = tagColor
+                                                    )
+                                                }
+                                            }
+                                            if (entry.updatedAt > 0L) {
+                                                Text(
+                                                    text = formatClipRelativeTime(entry.updatedAt),
+                                                    fontSize = 11.5.sp,
+                                                    color = colors.onSurfaceVariantSummary
+                                                )
+                                            }
+                                            if (entry.pinned) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Symbol(
+                                                        symbol = MiuixIcons.Symbol.PinFill,
+                                                        contentDescription = null,
+                                                        tint = colors.primary,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Text(
+                                                        text = "已置顶",
+                                                        fontSize = 11.5.sp,
+                                                        color = colors.primary,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
                                             }
                                         }
                                     }
+
+                                    // Dedicated one-tap Copy / Download button for immediate clarity
+                                    if (!isImage) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .squircleClip(10.dp)
+                                                .background(colors.surfaceVariant)
+                                                .clickable { onCopy(entry) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Symbol(
+                                                symbol = MiuixIcons.Symbol.Copy,
+                                                contentDescription = "复制",
+                                                tint = colors.onSurface,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else if (online && entry.id > 0L) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .squircleClip(10.dp)
+                                                .background(colors.surfaceVariant)
+                                                .clickable { onDownload(entry) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Symbol(
+                                                symbol = MiuixIcons.Symbol.Download,
+                                                contentDescription = "保存图片",
+                                                tint = colors.onSurface,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!isLast) {
+                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 }
                             }
-
-                            Spacer(Modifier.height(bottomInnerPadding))
                         }
+                    }
+
+                    item(key = "clip_bottom_spacer") {
+                        Spacer(Modifier.height(bottomInnerPadding + 12.dp))
                     }
                 }
             }

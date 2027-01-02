@@ -87,9 +87,11 @@ class MainActivity : AppCompatActivity() {
         get() = ConnectionStateStore.current.isOnline
 
     private var clipItems by mutableStateOf<List<RemoteClipboardEntry>>(emptyList())
+    private var searchClipItems by mutableStateOf<List<RemoteClipboardEntry>?>(null)
     private var clipQuery by mutableStateOf("")
     private var clipFilter by mutableStateOf("all")
     private var clipRefreshing by mutableStateOf(false)
+    private val clipReqGen = AtomicLong(0L)
 
     private var currentPath by mutableStateOf("")
     private var drives by mutableStateOf<List<PcDrive>>(emptyList())
@@ -219,16 +221,21 @@ class MainActivity : AppCompatActivity() {
                 catchupEnabled = catchupEnabled,
                 deviceId = localIdentity.deviceId,
                 fingerprint = localIdentity.fingerprint,
-                clipItems = clipItems,
+                recentClips = clipItems,
+                clipItems = if (clipQuery.isNotBlank()) (searchClipItems ?: clipItems) else clipItems,
                 clipQuery = clipQuery,
                 onClipQueryChange = { q ->
                     clipQuery = q
-                    loadClipboard()
+                    if (q.isBlank()) {
+                        searchClipItems = null
+                    } else {
+                        loadClipboard()
+                    }
                 },
                 clipFilter = clipFilter,
                 onClipFilterChange = { f ->
+                    // Pure instant in-memory filter on full clipItems (no network round-trip / empty flash)
                     clipFilter = f
-                    loadClipboard()
                 },
                 clipRefreshing = clipRefreshing,
                 onClipRefresh = { loadClipboard(userInitiated = true) },
@@ -385,30 +392,50 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadClipboard(userInitiated: Boolean = false) {
         val ip = pcIp
-        val q = clipQuery
-        val f = clipFilter
+        val q = clipQuery.trim()
+        val gen = clipReqGen.incrementAndGet()
         if (ip.isNotEmpty() && isOnlineNow) {
             if (userInitiated) clipRefreshing = true
             io.execute {
-                val res = remoteClient.fetchClipboard(ip, q, f, 80)
+                val limit = if (q.isEmpty()) 160 else 100
+                // Always fetch across all sources ("all") so switching 全部/手机/电脑 is 0ms local filtering
+                val res = remoteClient.fetchClipboard(ip, q, "all", limit)
                 runOnUiThread {
+                    if (clipReqGen.get() != gen) return@runOnUiThread
                     clipRefreshing = false
-                    res.onSuccess { list -> clipItems = list }
-                        .onFailure { clipItems = localFallbackClips(q, f) }
+                    res.onSuccess { list ->
+                        if (q.isEmpty()) {
+                            clipItems = list
+                            searchClipItems = null
+                        } else {
+                            searchClipItems = list
+                        }
+                    }.onFailure {
+                        if (q.isEmpty()) {
+                            clipItems = localFallbackClips("")
+                            searchClipItems = null
+                        } else {
+                            searchClipItems = localFallbackClips(q)
+                        }
+                    }
                 }
             }
         } else {
             clipRefreshing = false
-            clipItems = localFallbackClips(q, f)
+            if (q.isEmpty()) {
+                clipItems = localFallbackClips("")
+                searchClipItems = null
+            } else {
+                searchClipItems = localFallbackClips(q)
+            }
         }
     }
 
-    private fun localFallbackClips(query: String, filter: String): List<RemoteClipboardEntry> {
-        if (filter == "pc") return emptyList()
+    private fun localFallbackClips(query: String): List<RemoteClipboardEntry> {
         val q = query.lowercase()
         return runCatching { clipStore.loadAll() }.getOrDefault(emptyList())
             .filter { q.isEmpty() || it.text.lowercase().contains(q) }
-            .take(40)
+            .take(80)
             .mapIndexed { idx, it ->
                 RemoteClipboardEntry(
                     id = -(idx + 1L),
@@ -856,6 +883,7 @@ class MainActivity : AppCompatActivity() {
         ConnectionStateStore.update(ConnectionSnapshot(phase = ConnectionPhase.UNPAIRED, pcIp = ""))
         WidgetUpdater.updateAll(this)
         clipItems = emptyList()
+        searchClipItems = null
         drives = emptyList()
         fsEntries = emptyList()
         currentPath = ""
