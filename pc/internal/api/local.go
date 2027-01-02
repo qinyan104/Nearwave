@@ -311,6 +311,8 @@ func NewLocalHandler(
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		hub.Notify("clipboard")
+		go srv.BroadcastClipboardUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pinned": pinned})
 	})
 
@@ -328,6 +330,8 @@ func NewLocalHandler(
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		hub.Notify("clipboard")
+		go srv.BroadcastClipboardUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 
@@ -340,6 +344,8 @@ func NewLocalHandler(
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		hub.Notify("clipboard")
+		go srv.BroadcastClipboardUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 
@@ -463,6 +469,36 @@ func NewLocalHandler(
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deviceId": devID})
+	})
+
+	mux.HandleFunc("/api/audit", func(w http.ResponseWriter, r *http.Request) {
+		limit := 40
+		if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= 200 {
+			limit = l
+		}
+		rows, err := st.ListAuditLogs(limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		type AuditItem struct {
+			ID        int64  `json:"id"`
+			EventType string `json:"eventType"`
+			DeviceID  string `json:"deviceId"`
+			Detail    string `json:"detail"`
+			CreatedAt int64  `json:"createdAt"`
+		}
+		out := make([]AuditItem, 0, len(rows))
+		for _, a := range rows {
+			out = append(out, AuditItem{
+				ID:        a.ID,
+				EventType: a.EventType,
+				DeviceID:  a.DeviceID,
+				Detail:    a.Detail,
+				CreatedAt: a.CreatedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
 	})
 
 	mux.HandleFunc("/api/mount/open", func(w http.ResponseWriter, r *http.Request) {

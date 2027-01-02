@@ -9,9 +9,12 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	xwebdav "golang.org/x/net/webdav"
 )
+
+const rcloneRCAddr = "127.0.0.1:48196"
 
 var (
 	mountMu       sync.Mutex
@@ -83,11 +86,14 @@ func MountDrive(drive, addr string) error {
 				"--vfs-read-chunk-streams", "0",
 				"--vfs-read-chunk-size", "off",
 				"--direct-io",
-				"--dir-cache-time", "15s",
-				"--attr-timeout", "10s",
+				"--dir-cache-time", "5s",
+				"--attr-timeout", "3s",
 				"--buffer-size", "16M",
 				"--volname", "PhoneSync",
 				"--no-checksum",
+				"--rc",
+				"--rc-addr", rcloneRCAddr,
+				"--rc-no-auth",
 			}
 			cmd := exec.Command(rcloneBin, args...)
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
@@ -113,6 +119,23 @@ func MountDrive(drive, addr string) error {
 	lastMountMode = "WebDAV (WebClient)"
 	mountMu.Unlock()
 	return nil
+}
+
+// ForgetVFSCache tells the local rclone mount RC endpoint to drop its VFS directory
+// and attribute cache immediately (e.g., on phone connect/disconnect) so Explorer reflects
+// online/offline state without waiting for --dir-cache-time to expire.
+func ForgetVFSCache() {
+	mountMu.Lock()
+	active := rcloneProc != nil
+	mountMu.Unlock()
+	if !active {
+		return
+	}
+	cli := &http.Client{Timeout: 600 * time.Millisecond}
+	resp, err := cli.Post("http://"+rcloneRCAddr+"/vfs/forget", "application/json", strings.NewReader(`{}`))
+	if err == nil && resp != nil {
+		_ = resp.Body.Close()
+	}
 }
 
 // UnmountDrive cleanly stops rclone (WinFsp) if running, or disconnects `net use`.

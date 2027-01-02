@@ -381,3 +381,32 @@ func (s *Store) TouchTrustedDevice(deviceID string) error {
 	_, err := s.db.Exec(`UPDATE trusted_devices SET last_seen_at = ? WHERE device_id = ?`, time.Now().UnixMilli(), deviceID)
 	return err
 }
+
+// ListAuditLogs returns the most recent security & connection audit entries, newest first.
+func (s *Store) ListAuditLogs(limit int) ([]AuditLog, error) {
+	if limit <= 0 {
+		limit = 40
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.db.Query(`
+		SELECT id, event_type, device_id, detail, created_at
+		FROM audit_logs
+		ORDER BY id DESC
+		LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var res []AuditLog
+	for rows.Next() {
+		var a AuditLog
+		if err := rows.Scan(&a.ID, &a.EventType, &a.DeviceID, &a.Detail, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		res = append(res, a)
+	}
+	return res, rows.Err()
+}

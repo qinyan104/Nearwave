@@ -214,3 +214,35 @@ func TestClientDisconnectControlFrameMarksManualDisconnected(t *testing.T) {
 		return !ok && srv.IsManuallyDisconnected(phoneID.DeviceID)
 	}, "server should mark offline and manually disconnected on client disconnect frame")
 }
+
+func TestBroadcastClipboardUpdatedAndAuditLogs(t *testing.T) {
+	srv, pcID, phoneID, addr, cleanup := newTestSyncEnv(t)
+	defer cleanup()
+
+	ws := dialPhoneWS(t, addr, phoneID, pcID)
+	defer ws.Close()
+
+	waitUntil(t, 2*time.Second, func() bool {
+		ok, _, _, _ := srv.ActivePeerInfo()
+		return ok
+	}, "ws should be connected")
+
+	srv.BroadcastClipboardUpdated()
+
+	_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var msg protocol.SyncMessage
+	if err := websocket.JSON.Receive(ws, &msg); err != nil {
+		t.Fatalf("expected clipboard_updated frame, got err: %v", err)
+	}
+	if msg.Type != "clipboard_updated" {
+		t.Fatalf("expected clipboard_updated, got %q", msg.Type)
+	}
+
+	logs, err := srv.store.ListAuditLogs(10)
+	if err != nil {
+		t.Fatalf("ListAuditLogs failed: %v", err)
+	}
+	if len(logs) == 0 || logs[0].EventType != "ws_connect" {
+		t.Fatalf("expected newest audit log ws_connect, got %+v", logs)
+	}
+}

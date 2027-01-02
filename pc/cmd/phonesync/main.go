@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -129,6 +130,16 @@ func cmdInit(cfg *config.Config) error {
 }
 
 func cmdServe(cfg *config.Config) error {
+	releaseSingleton, alreadyRunning, err := acquireDaemonSingleton()
+	if err != nil {
+		log.Printf("[Daemon] singleton mutex warning: %v", err)
+	} else if alreadyRunning {
+		log.Printf("[Daemon] another phonesync instance is already running; exiting")
+		return nil
+	} else {
+		defer releaseSingleton()
+	}
+
 	if err := cfg.EnsureDirs(); err != nil {
 		return err
 	}
@@ -187,6 +198,7 @@ func cmdServe(cfg *config.Config) error {
 	srv.SetOnStateChange(func(kind string) {
 		if kind == "state" {
 			phoneFS.ClearCache()
+			go webdav.ForgetVFSCache()
 		}
 		localHub.Notify(kind)
 	})
@@ -274,6 +286,7 @@ func cmdServe(cfg *config.Config) error {
 						_, _ = st.UpsertClipboardWithPath(id.DeviceID, mime, h, filepath.Base(p), p, sz)
 					}
 					localHub.Notify("clipboard")
+					go srv.BroadcastClipboardUpdated()
 				}
 				continue
 			}
@@ -311,6 +324,7 @@ func cmdServe(cfg *config.Config) error {
 					clipboard.PruneDir(clipCacheDir, 200<<20, 30*24*time.Hour)
 					_, _ = st.UpsertClipboardWithPath(id.DeviceID, "image/png", hash, fileName, destPath, int64(len(pngBytes)))
 					localHub.Notify("clipboard")
+					go srv.BroadcastClipboardUpdated()
 				}
 			}
 		}
@@ -338,6 +352,11 @@ func cmdServe(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	localLn, err := net.Listen("tcp", api.LocalAPIAddr)
+	if err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("bind local API %s: %w", api.LocalAPIAddr, err)
+	}
 	log.Printf("[Sync] mTLS 1.3 wss://%s/ws/v1/sync | DeviceID=%s", syncAddr, id.DeviceID)
 	log.Printf("[Discovery] Default gateways: %v", discovery.DefaultGateways())
 
@@ -351,6 +370,7 @@ func cmdServe(cfg *config.Config) error {
 			return
 		}
 		_ = webdav.UnmountDrive(cfg.MountDrive)
+		_ = localLn.Close()
 		_ = ln.Close()
 		os.Exit(0)
 	}
@@ -363,7 +383,7 @@ func cmdServe(cfg *config.Config) error {
 	}()
 	go func() {
 		log.Printf("[LocalAPI] http://%s", api.LocalAPIAddr)
-		if err := http.ListenAndServe(api.LocalAPIAddr, api.NewLocalHandler(cfg, id, hostName, st, srv, guard, &paused, localHub, shutdown)); err != nil {
+		if err := http.Serve(localLn, api.NewLocalHandler(cfg, id, hostName, st, srv, guard, &paused, localHub, shutdown)); err != nil {
 			log.Printf("[LocalAPI] stopped: %v", err)
 		}
 	}()

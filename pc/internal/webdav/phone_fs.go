@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -119,10 +120,11 @@ func (p *PhoneFS) getClient() (string, *http.Client, error) {
 	}
 	tr := &http.Transport{
 		TLSClientConfig:       tlsCfg,
+		DialContext:           (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
 		MaxIdleConnsPerHost:   16,
 		ReadBufferSize:        512 * 1024,
 		WriteBufferSize:       512 * 1024,
-		ResponseHeaderTimeout: 15 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
 	}
 	// No total body timeout so multi-GB video transfers never get aborted mid-stream.
 	p.client = &http.Client{Transport: tr, Timeout: 0}

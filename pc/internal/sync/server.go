@@ -754,6 +754,33 @@ func (s *Server) BroadcastClipboard(text string) error {
 	return nil
 }
 
+// BroadcastClipboardUpdated pushes a lightweight hint over active WebSockets so connected
+// mobile clients refresh their clipboard tab immediately without periodic HTTP polling.
+func (s *Server) BroadcastClipboardUpdated() {
+	var selfID string
+	if s.id != nil {
+		selfID = s.id.DeviceID
+	}
+	msg := protocol.SyncMessage{
+		Type:           "clipboard_updated",
+		ID:             fmt.Sprintf("upd-%d", time.Now().UnixNano()),
+		SourceDeviceID: selfID,
+		TimestampMs:    time.Now().UnixMilli(),
+	}
+	s.mu.Lock()
+	peers := make([]*peerConn, 0, len(s.conns))
+	for _, pc := range s.conns {
+		peers = append(peers, pc)
+	}
+	s.mu.Unlock()
+
+	for _, pc := range peers {
+		if err := pc.sendJSON(msg); err != nil {
+			_ = pc.ws.Close()
+		}
+	}
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
