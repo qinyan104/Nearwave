@@ -98,6 +98,8 @@ nearwave://pair?ip=<pc_ipv4>&port=48193&code=<6位数字>&fp=<pc指纹前16位he
 - `PUT /api/v1/drop?name=...` — 快传直写 `常用文件\快传\`（同名自动重命名 `name (1).ext`，绝不静默覆盖）
 - `POST /api/v1/fs/mkdir` — 创建目录
 - `DELETE /api/v1/fs/entry` — **禁用，固定返回 `403 Forbidden`**
+- `GET/POST /api/v1/backup/config` — 读取/局部更新相册与文件夹增量备份配置（远端仅允许修改 `selectedPaths` / `autoOnConnect`，禁止修改电脑目标目录 `targetDir`）
+- `GET /api/v1/backup/status`、`POST /api/v1/backup/start`、`POST /api/v1/backup/cancel` — 查询备份进度/速度与启停增量备份任务（配置与状态变更时通过 WS `backup_updated` 广播帧实时推送至手机端）
 - **敏感路径保护**：禁止远端读写 Nearwave/PhoneSync 目录下的 `key.pem`、`cert.pem`、`config.json`、`*.db` / `*.db-wal` / `*.db-shm`（固定 `403 Forbidden`）。
 
 ### 4.2 电脑 → 手机（Android `48191`, mTLS 1.3）
@@ -105,6 +107,8 @@ nearwave://pair?ip=<pc_ipv4>&port=48193&code=<6位数字>&fp=<pc指纹前16位he
 - `resolveSafeFile()` 严格限制 `canonicalFile` 位于 `/sdcard` 内，阻止路径穿越。
 - `POST /api/v1/control/pc-hello?ip=<pc_ip>` — 热点自动发现握手（尊重 `manual_disconnect`）
 - `GET /api/v1/fs/list?path=...` / `stat` / `file`（`512KB` 缓冲 HTTP Range 流式下载，PC 端大文件启用 8 路 4 MB 并发预取）
+- `GET /api/v1/media/albums[?refresh=1]` — 通过 `MediaStore`（含 30s 内存缓存）返回手机真实本地相册清单（名称、相对路径、照片/视频数、字节数）
+- `GET /api/v1/fs/walk?path=...` — 单次请求递归列出选定目录内所有常规文件（过滤隐藏文件、`.thumbnails`、`.pending-*`、`.trashed-*`、`*.tmp`/`*.part`/`*.crdownload`），供增量备份毫秒级差量比对
 - `PUT /api/v1/fs/file?path=...` — 小文件（`< 4 MB`）1-RTT 写入 `.nearwave.part.*` 后原子重命名落盘并触发 `MediaScannerConnection.scanFile()`
 - `PUT /api/v1/fs/chunk?path=...&offset=<n>` — 大文件（`>= 4 MB`）6 路 4 MB 并发分片无锁 `FileChannel.write(bb, pos)` 流式写入 `.nearwave.part.*`（严格背压，内存封顶 ~24 MB）
 - `POST /api/v1/fs/commit?path=...&size=<total>` — 截断至精确大小、原子重命名落盘并触发相册媒体扫描
@@ -116,7 +120,9 @@ nearwave://pair?ip=<pc_ipv4>&port=48193&code=<6位数字>&fp=<pc指纹前16位he
 
 ## 5. PC 本地管理 API（仅 `127.0.0.1:48195`）
 
-- `GET /api/events` — Server-Sent Events 实时推送流（`ready` / `state` / `clipboard`）
+- `GET /api/events` — Server-Sent Events 实时推送流（`ready` / `state` / `clipboard` / `backup`）
+- `GET /api/diagnostics` — 执行 PC 端 7 项并发网络与链路体检（物理网卡/网关、TUN/VPN 代理、Wi-Fi 协商速率、核心端口、Windows 防火墙、手机 mTLS RTT、`Z:\` 挂载引擎）
+- `GET/POST /api/backup/config`、`GET /api/backup/albums[?refresh=1]`、`GET /api/backup/status`、`POST /api/backup/{start,cancel,open}` — 本地增量备份配置、目标盘符选择/打开、相册列表预热与启停控制
 - `GET /api/status` — 连接状态、本机指纹、`pairCode`、`pairIP`、`pairURI`、挂载盘符、在线设备名
 - `GET /api/wallpaper/peer` — 读取已缓存的手机壁纸缩略图
 - `GET /api/pair/qr.png` — 动态生成配对二维码 PNG（`Cache-Control: no-store`）
