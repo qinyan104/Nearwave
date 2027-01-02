@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hx.phonesync.R
+import com.hx.phonesync.sync.ConnectionPhase
+import com.hx.phonesync.sync.ConnectionSnapshot
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -65,12 +67,10 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 fun HomeScreen(
     enableBlur: Boolean,
     bottomInnerPadding: Dp,
-    online: Boolean,
-    manualDisconnect: Boolean,
+    connState: ConnectionSnapshot,
     pcIp: String,
     pcName: String,
     pcWallpaper: Bitmap?,
-    statusText: String,
     cacheCount: Int,
     a11yEnabled: Boolean,
     a11yReady: Boolean,
@@ -92,28 +92,36 @@ fun HomeScreen(
     val colors = MiuixTheme.colorScheme
     val onlineColor = Color(0xFF34C759)
     val pausedColor = Color(0xFFFF9F0A)
-    val paired = pcIp.isNotEmpty()
+    val revokedColor = Color(0xFFFF3B30)
+    val effectiveIp = connState.pcIp.ifBlank { pcIp }
+    val paired = effectiveIp.isNotEmpty() && connState.phase != ConnectionPhase.UNPAIRED
+    val online = connState.isOnline
 
-    val heroTint = when {
-        online -> onlineColor
-        paired && manualDisconnect -> pausedColor
-        else -> colors.onSurfaceVariantSummary
+    val heroTint = when (connState.phase) {
+        ConnectionPhase.CONNECTED -> onlineColor
+        ConnectionPhase.CONNECTING -> colors.primary
+        ConnectionPhase.RECONNECTING,
+        ConnectionPhase.DISCONNECTED_MANUAL,
+        ConnectionPhase.DISCONNECTED_BY_PEER -> pausedColor
+        ConnectionPhase.REVOKED -> revokedColor
+        ConnectionPhase.RETRY_PAUSED,
+        ConnectionPhase.UNPAIRED -> colors.onSurfaceVariantSummary
     }
-    val heroIcon = when {
-        online -> Icons.Rounded.CheckCircle
-        paired && manualDisconnect -> Icons.Rounded.PauseCircle
-        !paired -> Icons.Rounded.QrCodeScanner
+    val heroIcon = when (connState.phase) {
+        ConnectionPhase.CONNECTED -> Icons.Rounded.CheckCircle
+        ConnectionPhase.DISCONNECTED_MANUAL,
+        ConnectionPhase.DISCONNECTED_BY_PEER -> Icons.Rounded.PauseCircle
+        ConnectionPhase.UNPAIRED -> Icons.Rounded.QrCodeScanner
         else -> Icons.Rounded.CloudOff
     }
     val heroTitle = when {
-        paired -> pcName.ifBlank { pcIp }
+        paired -> pcName.ifBlank { effectiveIp }
         else -> "等待配对"
     }
-    val heroSubtitle = when {
-        online -> "在线 · $pcIp · mTLS 1.3"
-        paired && manualDisconnect -> "已手动断开 · $pcIp"
-        paired -> "未连接 · $pcIp"
-        else -> "扫码即可与 Windows 11 建立双向信任"
+    val heroSubtitle = if (paired || connState.phase == ConnectionPhase.UNPAIRED) {
+        connState.copy(pcIp = effectiveIp).homeSubtitle()
+    } else {
+        "扫码即可与 Windows 11 建立双向信任"
     }
 
     Scaffold(
@@ -216,8 +224,8 @@ fun HomeScreen(
                                     }
                                 }
 
-                                when {
-                                    online -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                when (connState.phase) {
+                                    ConnectionPhase.CONNECTED -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         TextButton(
                                             text = "推送剪贴板",
                                             onClick = onPushNow,
@@ -230,7 +238,35 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    paired && manualDisconnect -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ConnectionPhase.CONNECTING -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TextButton(
+                                            text = "正在连接...",
+                                            onClick = {},
+                                            enabled = false,
+                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            modifier = Modifier.weight(1.3f)
+                                        )
+                                        TextButton(
+                                            text = "断开",
+                                            onClick = onDisconnect,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    ConnectionPhase.RECONNECTING -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TextButton(
+                                            text = "立即重连",
+                                            onClick = onReconnect,
+                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            modifier = Modifier.weight(1.3f)
+                                        )
+                                        TextButton(
+                                            text = "断开",
+                                            onClick = onDisconnect,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    ConnectionPhase.DISCONNECTED_MANUAL,
+                                    ConnectionPhase.DISCONNECTED_BY_PEER -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         TextButton(
                                             text = "重新连接",
                                             onClick = onReconnect,
@@ -243,7 +279,20 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    paired -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ConnectionPhase.REVOKED -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TextButton(
+                                            text = "重新扫码配对",
+                                            onClick = onScanQr,
+                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            modifier = Modifier.weight(1.4f)
+                                        )
+                                        TextButton(
+                                            text = "手动输入",
+                                            onClick = onOpenPairDialog,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    ConnectionPhase.RETRY_PAUSED -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         TextButton(
                                             text = "立即重连",
                                             onClick = onReconnect,
@@ -256,7 +305,7 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ConnectionPhase.UNPAIRED -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         TextButton(
                                             text = "扫码配对电脑",
                                             onClick = onScanQr,

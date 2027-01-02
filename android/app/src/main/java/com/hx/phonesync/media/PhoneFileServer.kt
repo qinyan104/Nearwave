@@ -16,7 +16,9 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -42,6 +44,8 @@ class PhoneFileServer(
         LinkedBlockingQueue(128),
         ThreadPoolExecutor.CallerRunsPolicy()
     )
+    private val lifecycleLock = Any()
+    private val activeSockets = CopyOnWriteArraySet<SSLSocket>()
     @Volatile
     private var running = false
     private var serverSocket: SSLServerSocket? = null
@@ -50,26 +54,59 @@ class PhoneFileServer(
 
     fun isRunning(): Boolean = running
 
-    fun start() {
-        val pcCert = identityManager.loadTrustedPcCert() ?: return
-        val (ctx, _) = identityManager.buildPinnedSSLContext(localIdentity, pcCert)
-        val ss = ctx.serverSocketFactory.createServerSocket(ProtocolConstants.FILE_PORT) as SSLServerSocket
-        ss.needClientAuth = true
-        serverSocket = ss
-        running = true
+    fun start(restart: Boolean = false) {
+        synchronized(lifecycleLock) {
+            if (running) {
+                if (!restart) return
+                stopLocked()
+            }
+            val pcCert = identityManager.loadTrustedPcCert() ?: return
+            runCatching {
+                val (ctx, _) = identityManager.buildPinnedSSLContext(localIdentity, pcCert)
+                val ss = ctx.serverSocketFactory.createServerSocket() as SSLServerSocket
+                ss.reuseAddress = true
+                ss.bind(InetSocketAddress(ProtocolConstants.FILE_PORT))
+                ss.needClientAuth = true
+                serverSocket = ss
+                running = true
 
-        executor.execute {
-            while (running) {
-                val sock = runCatching { ss.accept() as SSLSocket }.getOrNull() ?: break
-                executor.execute { handleSocket(sock) }
+                executor.execute {
+                    while (running && serverSocket === ss) {
+                        val sock = runCatching { ss.accept() as SSLSocket }.getOrNull() ?: break
+                        activeSockets.add(sock)
+                        executor.execute {
+                            try {
+                                handleSocket(sock)
+                            } finally {
+                                activeSockets.remove(sock)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     fun stop() {
+        synchronized(lifecycleLock) {
+            stopLocked()
+        }
+    }
+
+    fun shutdown() {
+        stop()
+        runCatching { executor.shutdownNow() }
+    }
+
+    private fun stopLocked() {
         running = false
-        runCatching { serverSocket?.close() }
+        val ss = serverSocket
         serverSocket = null
+        runCatching { ss?.close() }
+        for (sock in activeSockets) {
+            runCatching { sock.close() }
+        }
+        activeSockets.clear()
     }
 
     private fun handleSocket(sock: SSLSocket) {
@@ -148,7 +185,9 @@ class PhoneFileServer(
             return
         }
         val prefs = context.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("manual_disconnect", false)) {
+        if (prefs.getBoolean(com.hx.phonesync.sync.ConnectionStateStore.PREF_MANUAL_DISCONNECT, false) ||
+            com.hx.phonesync.sync.ConnectionStateStore.current.isManualPaused
+        ) {
             sendJson(out, """{"ok":true,"paused":true}""", keepAlive)
             return
         }
@@ -156,7 +195,7 @@ class PhoneFileServer(
         if (ip != oldIp) {
             prefs.edit().putString("pc_ip", ip).apply()
         }
-        if (!com.hx.phonesync.PhoneSyncService.isOnline || ip != oldIp) {
+        if (!com.hx.phonesync.sync.ConnectionStateStore.current.isOnline || ip != oldIp) {
             val svc = android.content.Intent(context, com.hx.phonesync.PhoneSyncService::class.java).apply {
                 action = com.hx.phonesync.PhoneSyncService.ACTION_START
                 putExtra(com.hx.phonesync.PhoneSyncService.EXTRA_PC_IP, ip)

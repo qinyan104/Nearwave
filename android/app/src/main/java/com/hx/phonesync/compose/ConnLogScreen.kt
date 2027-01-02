@@ -13,6 +13,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hx.phonesync.DebugLog
 import com.hx.phonesync.sync.ConnLogFormat
+import com.hx.phonesync.sync.ConnectionStateStore
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -47,9 +50,10 @@ fun ConnLogScreen(
     val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
         rememberLayerBackdrop(backgroundColor = colors.surface)
     } else null
-    val raw = remember { DebugLog.tail(context, "Conn", 80) }
-    val summary = remember { ConnLogFormat.summary(raw) }
-    val entries = remember { ConnLogFormat.entries(raw) }
+    val connState by ConnectionStateStore.state.collectAsState()
+    val raw = remember(connState.updatedAtMs) { DebugLog.tail(context, "Conn", 80) }
+    val summary = remember(raw) { ConnLogFormat.summary(raw) }
+    val entries = remember(raw) { ConnLogFormat.entries(raw) }
 
     Scaffold(
         topBar = {

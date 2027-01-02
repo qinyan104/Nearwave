@@ -15,7 +15,7 @@ class PushClipboardTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.apply {
-            state = if (PhoneSyncService.isOnline) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            state = if (com.hx.phonesync.sync.ConnectionStateStore.current.isOnline) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             label = "推送剪贴板"
             updateTile()
         }

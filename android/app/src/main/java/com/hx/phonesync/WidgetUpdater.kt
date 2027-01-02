@@ -40,8 +40,8 @@ object WidgetUpdater {
         // 4x1 status + latest clip widget
         val statusIds = mgr.getAppWidgetIds(ComponentName(context, StatusPushWidgetProvider::class.java))
         if (statusIds.isNotEmpty()) {
-            val status = PhoneSyncService.lastStatus
-            val online = status.contains("已连接") || status.contains("mTLS") || status.contains("连接:")
+            val snap = com.hx.phonesync.sync.ConnectionStateStore.current
+            val online = snap.isOnline
             val latest = runCatching { PhoneClipboardStore(context).loadAll().firstOrNull()?.text }.getOrNull()
 
             val rv = RemoteViews(context.packageName, R.layout.widget_status_push)
@@ -51,7 +51,7 @@ object WidgetUpdater {
             )
             rv.setTextViewText(
                 R.id.widgetStatusTitle,
-                if (online) "PhoneSync · 已连接" else "PhoneSync · 未连接"
+                snap.widgetTitle()
             )
             rv.setTextViewText(
                 R.id.widgetLastClip,

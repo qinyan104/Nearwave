@@ -21,6 +21,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,9 @@ import com.hx.phonesync.discovery.LanDiscoveryClient
 import com.hx.phonesync.security.DeviceIdentityManager
 import com.hx.phonesync.security.LocalIdentity
 import com.hx.phonesync.sync.ClipboardEchoGuard
+import com.hx.phonesync.sync.ConnectionPhase
+import com.hx.phonesync.sync.ConnectionSnapshot
+import com.hx.phonesync.sync.ConnectionStateStore
 import com.hx.phonesync.sync.Hashing
 import com.hx.phonesync.sync.SilentReadDedup
 import com.hx.phonesync.sync.PcDrive
@@ -48,6 +53,7 @@ import com.hx.phonesync.sync.RemoteClipboardEntry
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : AppCompatActivity() {
 
@@ -66,18 +72,19 @@ class MainActivity : AppCompatActivity() {
     private var enableMonet by mutableStateOf(false)
     private var enableBlur by mutableStateOf(true)
     private var floatingNavBar by mutableStateOf(false)
-    private var online by mutableStateOf(false)
-    private var manualDisconnect by mutableStateOf(false)
     private var pcIp by mutableStateOf("")
     private var pcName by mutableStateOf("")
     private var pcWallpaperBitmap by mutableStateOf<Bitmap?>(null)
-    private var statusText by mutableStateOf("未启动")
     private var cacheCount by mutableIntStateOf(0)
     private var a11yEnabled by mutableStateOf(false)
     private var a11yReady by mutableStateOf(false)
     private var overlayReady by mutableStateOf(false)
     private var catchupEnabled by mutableStateOf(true)
     private var lastAutoConnectAt = 0L
+    private val connectGeneration = AtomicLong(0L)
+
+    private val isOnlineNow: Boolean
+        get() = ConnectionStateStore.current.isOnline
 
     private var clipItems by mutableStateOf<List<RemoteClipboardEntry>>(emptyList())
     private var clipQuery by mutableStateOf("")
@@ -135,6 +142,9 @@ class MainActivity : AppCompatActivity() {
         enableMonet = prefs.getBoolean("enable_monet", false)
         enableBlur = prefs.getBoolean("enable_blur", true)
         floatingNavBar = prefs.getBoolean("floating_nav_bar", false)
+        if (!PhoneSyncService.isRunning) {
+            ConnectionStateStore.restoreFromPrefs(this)
+        }
         syncRuntimeState()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -156,6 +166,19 @@ class MainActivity : AppCompatActivity() {
         })
 
         setContent {
+            val connState by ConnectionStateStore.state.collectAsState()
+            LaunchedEffect(connState.phase, connState.pcIp) {
+                if (connState.pcIp.isNotBlank() && connState.pcIp != pcIp) {
+                    pcIp = connState.pcIp
+                    remoteClient.resetClient()
+                }
+                if (connState.isOnline) {
+                    refreshPcNameIfNeeded()
+                    syncWallpapersIfNeeded()
+                    if (selectedTab == AppTab.CLIPBOARD) loadClipboard()
+                    if (selectedTab == AppTab.FILES) loadFiles(currentPath)
+                }
+            }
             PhoneSyncApp(
                 selectedTab = selectedTab,
                 onSelectTab = { tab ->
@@ -186,12 +209,10 @@ class MainActivity : AppCompatActivity() {
                     floatingNavBar = enabled
                     prefs.edit().putBoolean("floating_nav_bar", enabled).apply()
                 },
-                online = online,
-                manualDisconnect = manualDisconnect,
+                connState = connState,
                 pcIp = pcIp,
                 pcName = pcName,
                 pcWallpaper = pcWallpaperBitmap,
-                statusText = statusText,
                 cacheCount = cacheCount,
                 a11yEnabled = a11yEnabled,
                 a11yReady = a11yReady,
@@ -230,14 +251,15 @@ class MainActivity : AppCompatActivity() {
                 onPair = ::doPair,
                 onSaveIpAndReconnect = { ip ->
                     if (ip.isNotEmpty()) {
-                        manualDisconnect = false
+                        connectGeneration.incrementAndGet()
                         prefs.edit()
                             .putString("pc_ip", ip)
-                            .putBoolean("manual_disconnect", false)
+                            .putBoolean(ConnectionStateStore.PREF_MANUAL_DISCONNECT, false)
+                            .remove(ConnectionStateStore.PREF_DISCONNECT_BY)
                             .apply()
                         pcIp = ip
                         remoteClient.resetClient()
-                        startSyncService(ip)
+                        startSyncService(ip, trigger = "manual")
                         toast("已尝试重连 $ip")
                     } else {
                         toast("请填写电脑 IP")
@@ -297,19 +319,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Live updates: without this the screen only noticed a connection on the next 2.5 s tick.
-        PhoneSyncService.stateListener = { isOn, status ->
-            runOnUiThread {
-                online = isOn
-                statusText = status
-                if (isOn) {
-                    refreshPcNameIfNeeded()
-                    syncWallpapersIfNeeded()
-                }
-            }
+        if (!PhoneSyncService.isRunning) {
+            ConnectionStateStore.restoreFromPrefs(this)
         }
         syncRuntimeState()
-        if (online) {
+        if (isOnlineNow) {
             refreshPcNameIfNeeded()
             syncWallpapersIfNeeded()
         }
@@ -322,12 +336,13 @@ class MainActivity : AppCompatActivity() {
     /**
      * Opening the app is a good moment to try one direct connection if we are not connected yet
      * (after a reboot, a dead process, or a network that came back). Skipped when the user chose
-     * 断开, and throttled so quick resume/pause cycles don't stack attempts.
+     * 断开 (locally or from PC), or if a connection attempt is already active.
      */
     private fun maybeAutoConnectOnForeground() {
         val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
-        if (prefs.getBoolean("manual_disconnect", false)) return
-        if (online || PhoneSyncService.isOnline) return
+        if (prefs.getBoolean(ConnectionStateStore.PREF_MANUAL_DISCONNECT, false)) return
+        val cur = ConnectionStateStore.current
+        if (cur.isOnline || cur.isManualPaused || cur.phase == ConnectionPhase.CONNECTING || cur.phase == ConnectionPhase.REVOKED) return
         val saved = prefs.getString("pc_ip", "").orEmpty().trim()
         if (saved.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -357,19 +372,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        PhoneSyncService.stateListener = null
         uiHandler.removeCallbacks(refreshTick)
     }
 
     private fun syncRuntimeState() {
         val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
-        online = PhoneSyncService.isOnline
-        manualDisconnect = prefs.getBoolean("manual_disconnect", false)
         a11yEnabled = prefs.getBoolean("a11y_sync_enabled", false)
         a11yReady = ClipboardAccessibilityService.isEnabledInSettings(this)
         overlayReady = ClipboardAccessibilityService.canDrawOverlays(this)
         catchupEnabled = prefs.getBoolean("a11y_catchup_enabled", true)
-        statusText = PhoneSyncService.lastStatus.ifBlank { if (pcIp.isNotEmpty()) "等待连接..." else "请先配对" }
         cacheCount = runCatching { clipStore.loadAll().size }.getOrDefault(0)
         val saved = prefs.getString("pc_ip", "").orEmpty().trim()
         if (saved.isNotEmpty() && saved != pcIp) pcIp = saved
@@ -379,7 +390,7 @@ class MainActivity : AppCompatActivity() {
         val ip = pcIp
         val q = clipQuery
         val f = clipFilter
-        if (ip.isNotEmpty() && online) {
+        if (ip.isNotEmpty() && isOnlineNow) {
             if (userInitiated) clipRefreshing = true
             io.execute {
                 val res = remoteClient.fetchClipboard(ip, q, f, 80)
@@ -475,7 +486,7 @@ class MainActivity : AppCompatActivity() {
     private fun copyClipText(entry: RemoteClipboardEntry) {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("PhoneSync", entry.text))
-        if (!online && entry.id < 0L) {
+        if (!isOnlineNow && entry.id < 0L) {
             sendTextToService(entry.text)
         }
         toast("已复制到本机剪贴板")
@@ -530,7 +541,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadFiles(path: String, userInitiated: Boolean = false) {
         val ip = pcIp
-        if (ip.isEmpty() || !online) {
+        if (ip.isEmpty() || !isOnlineNow) {
             fsRefreshing = false
             fsError = null
             drives = emptyList()
@@ -672,20 +683,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun discoverAndReconnect() {
+        val gen = connectGeneration.incrementAndGet()
         val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
-        val saved = prefs.getString("pc_ip", "").orEmpty()
+        val saved = prefs.getString("pc_ip", "").orEmpty().trim()
         toast("正在局域网寻找已配对电脑...")
         io.execute {
             val foundIp = LanDiscoveryClient.discoverPcIp(localIdentity.deviceId)
             val targetIp = foundIp ?: saved
             runOnUiThread {
+                if (connectGeneration.get() != gen) return@runOnUiThread
                 if (targetIp.isNotEmpty()) {
+                    prefs.edit()
+                        .putBoolean(ConnectionStateStore.PREF_MANUAL_DISCONNECT, false)
+                        .remove(ConnectionStateStore.PREF_DISCONNECT_BY)
+                        .apply {
+                            if (foundIp != null && foundIp != saved) putString("pc_ip", foundIp)
+                        }
+                        .apply()
                     if (foundIp != null && foundIp != saved) {
-                        prefs.edit().putString("pc_ip", foundIp).apply()
                         pcIp = foundIp
                         remoteClient.resetClient()
                     }
-                    startSyncService(targetIp)
+                    startSyncService(targetIp, trigger = "manual")
                     toast(if (foundIp != null) "已发现电脑：$foundIp，正在连接..." else "正在重连 $targetIp...")
                 } else {
                     toast("未发现电脑，请确认在同一 WiFi 或热点，或手动填写 IP")
@@ -700,7 +719,7 @@ class MainActivity : AppCompatActivity() {
             action = PhoneSyncService.ACTION_SYNC_BATCH
         }
         ContextCompat.startForegroundService(this, intent)
-        toast(if (online) "已发起批量推送（SHA-256 自动去重）" else "当前未连接电脑，已保留本地缓存")
+        toast(if (isOnlineNow) "已发起批量推送（SHA-256 自动去重）" else "当前未连接电脑，已保留本地缓存")
     }
 
     private fun pushCurrentClipboard() {
@@ -713,7 +732,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         sendTextToService(text)
-        toast(if (online) "已推送到电脑 (${text.length}字)" else "未连接电脑，已暂存本地")
+        toast(if (isOnlineNow) "已推送到电脑 (${text.length}字)" else "未连接电脑，已暂存本地")
     }
 
     private fun sendTextToService(text: String) {
@@ -729,27 +748,26 @@ class MainActivity : AppCompatActivity() {
             toast("请填写电脑 IP 和 6 位配对码")
             return
         }
-        statusText = "正在配对 $ip..."
+        connectGeneration.incrementAndGet()
         io.execute {
-            val client = PhoneSyncClient(identityManager, localIdentity, ClipboardEchoGuard(), {}, {})
+            val client = PhoneSyncClient(identityManager, localIdentity, ClipboardEchoGuard(), {})
             val res = client.pair(ip, code, "${Build.MANUFACTURER}-${Build.MODEL}", expectedFpPrefix)
             runOnUiThread {
                 res.onSuccess { name ->
                     val cleanName = name.trim()
-                    manualDisconnect = false
                     getSharedPreferences("phonesync", MODE_PRIVATE).edit()
                         .putString("pc_ip", ip)
                         .putString("pc_name", cleanName)
-                        .putBoolean("manual_disconnect", false)
+                        .putBoolean(ConnectionStateStore.PREF_MANUAL_DISCONNECT, false)
+                        .remove(ConnectionStateStore.PREF_DISCONNECT_BY)
                         .apply()
                     pcIp = ip
                     pcName = cleanName
                     remoteClient.resetClient()
-                    startSyncService(ip, trigger = "pair")
+                    startSyncService(ip, trigger = "pair", resetTls = true)
                     toast("已与 ${cleanName.ifBlank { ip }} 建立 mTLS 双向信任")
                     onDone?.invoke()
                 }.onFailure { err ->
-                    statusText = "配对失败: ${err.message}"
                     toast("配对失败: ${err.message}")
                 }
             }
@@ -757,38 +775,57 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun doDisconnect() {
-        manualDisconnect = true
-        getSharedPreferences("phonesync", MODE_PRIVATE).edit().putBoolean("manual_disconnect", true).apply()
-        val intent = Intent(this, PhoneSyncService::class.java).apply {
-            action = PhoneSyncService.ACTION_DISCONNECT
+        connectGeneration.incrementAndGet()
+        val savedIp = pcIp.ifBlank { getSharedPreferences("phonesync", MODE_PRIVATE).getString("pc_ip", "").orEmpty().trim() }
+        getSharedPreferences("phonesync", MODE_PRIVATE).edit()
+            .putBoolean(ConnectionStateStore.PREF_MANUAL_DISCONNECT, true)
+            .putString(ConnectionStateStore.PREF_DISCONNECT_BY, ConnectionStateStore.DISCONNECT_BY_LOCAL)
+            .apply()
+        if (PhoneSyncService.isRunning) {
+            val intent = Intent(this, PhoneSyncService::class.java).apply {
+                action = PhoneSyncService.ACTION_DISCONNECT
+            }
+            runCatching { startService(intent) }
+        } else {
+            DebugLog.log(this, "Conn", "disconnected manual")
+            ConnectionStateStore.update(
+                ConnectionSnapshot(
+                    phase = if (savedIp.isNotEmpty()) ConnectionPhase.DISCONNECTED_MANUAL else ConnectionPhase.UNPAIRED,
+                    pcIp = savedIp
+                )
+            )
+            WidgetUpdater.updateAll(this)
         }
-        runCatching { startService(intent) }
-        online = false
-        statusText = "已手动断开"
         toast("已断开连接，暂停自动重连")
     }
 
     private fun doReconnect() {
-        val saved = pcIp.ifBlank { getSharedPreferences("phonesync", MODE_PRIVATE).getString("pc_ip", "").orEmpty() }
+        val saved = pcIp.ifBlank { getSharedPreferences("phonesync", MODE_PRIVATE).getString("pc_ip", "").orEmpty().trim() }
         if (saved.isEmpty()) {
             showPairDialog = true
             return
         }
-        manualDisconnect = false
+        val gen = connectGeneration.incrementAndGet()
         val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
-        prefs.edit().putBoolean("manual_disconnect", false).apply()
+        prefs.edit()
+            .putBoolean(ConnectionStateStore.PREF_MANUAL_DISCONNECT, false)
+            .remove(ConnectionStateStore.PREF_DISCONNECT_BY)
+            .apply()
+        // Immediate UI feedback before the foreground service processes ACTION_START.
+        ConnectionStateStore.update(ConnectionSnapshot(phase = ConnectionPhase.CONNECTING, pcIp = saved))
         // 1. Connect straight to the known IP immediately (no waiting for UDP discovery).
-        startSyncService(saved)
+        startSyncService(saved, trigger = "manual")
         toast("正在直连 $saved...")
         // 2. Quietly check in the background in case the PC's DHCP IP changed.
         io.execute {
             val foundIp = LanDiscoveryClient.discoverPcIp(localIdentity.deviceId)
-            if (foundIp != null && foundIp != saved && !manualDisconnect) {
+            if (foundIp != null && foundIp != saved && connectGeneration.get() == gen) {
                 runOnUiThread {
+                    if (connectGeneration.get() != gen) return@runOnUiThread
                     prefs.edit().putString("pc_ip", foundIp).apply()
                     pcIp = foundIp
                     remoteClient.resetClient()
-                    startSyncService(foundIp)
+                    startSyncService(foundIp, trigger = "manual")
                     toast("检测到电脑新 IP：$foundIp，已自动切换")
                 }
             }
@@ -796,12 +833,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun doUnpair() {
+        connectGeneration.incrementAndGet()
         identityManager.clearTrustedPcCert()
-        manualDisconnect = false
         getSharedPreferences("phonesync", MODE_PRIVATE).edit()
             .remove("pc_ip")
             .remove("pc_name")
-            .putBoolean("manual_disconnect", false)
+            .putBoolean(ConnectionStateStore.PREF_MANUAL_DISCONNECT, false)
+            .remove(ConnectionStateStore.PREF_DISCONNECT_BY)
             .apply()
         remoteClient.resetClient()
         stopService(Intent(this, PhoneSyncService::class.java))
@@ -809,8 +847,8 @@ class MainActivity : AppCompatActivity() {
         pcName = ""
         pcWallpaperBitmap = null
         runCatching { File(filesDir, "pc_wallpaper.jpg").delete() }
-        online = false
-        statusText = "已解除配对，请重新扫码配对"
+        ConnectionStateStore.update(ConnectionSnapshot(phase = ConnectionPhase.UNPAIRED, pcIp = ""))
+        WidgetUpdater.updateAll(this)
         clipItems = emptyList()
         drives = emptyList()
         fsEntries = emptyList()
@@ -893,11 +931,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startSyncService(ip: String, trigger: String = "manual") {
+    private fun startSyncService(ip: String, trigger: String = "manual", resetTls: Boolean = false) {
         val intent = Intent(this, PhoneSyncService::class.java).apply {
             action = PhoneSyncService.ACTION_START
             putExtra(PhoneSyncService.EXTRA_PC_IP, ip)
             putExtra(PhoneSyncService.EXTRA_TRIGGER, trigger)
+            if (resetTls) putExtra(PhoneSyncService.EXTRA_RESET_TLS, true)
         }
         ContextCompat.startForegroundService(this, intent)
     }

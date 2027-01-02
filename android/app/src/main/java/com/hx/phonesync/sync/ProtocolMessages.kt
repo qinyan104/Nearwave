@@ -83,4 +83,32 @@ object ProtocolMessages {
             })
         }.toString()
     }
+
+    fun pingEvent(sourceDeviceId: String): String {
+        return JSONObject().apply {
+            put("type", "ping")
+            put("id", UUID.randomUUID().toString())
+            put("source_device_id", sourceDeviceId)
+            put("timestamp_ms", System.currentTimeMillis())
+        }.toString()
+    }
+
+    fun pongEvent(sourceDeviceId: String, pingId: String): String {
+        return JSONObject().apply {
+            put("type", "pong")
+            put("id", pingId)
+            put("source_device_id", sourceDeviceId)
+            put("timestamp_ms", System.currentTimeMillis())
+        }.toString()
+    }
+
+    fun disconnectEvent(sourceDeviceId: String, reason: String = "manual"): String {
+        return JSONObject().apply {
+            put("type", "disconnect")
+            put("id", UUID.randomUUID().toString())
+            put("source_device_id", sourceDeviceId)
+            put("timestamp_ms", System.currentTimeMillis())
+            put("reason", reason)
+        }.toString()
+    }
 }

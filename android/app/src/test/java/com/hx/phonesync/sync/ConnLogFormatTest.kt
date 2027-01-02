@@ -119,4 +119,17 @@ class ConnLogFormatTest {
         assertNull(ConnLogFormat.summary(emptyList()))
         assertNull(ConnLogFormat.summary(listOf("[20:00:00.000] Conn: openSocket ip=1.2.3.4")))
     }
+
+    @Test
+    fun `peer normal close 1000 is summarized as peer disconnect not reconnecting`() {
+        val trace = connectedTrace + listOf("[21:25:00.000] Conn: closed code=1000 reason=manual")
+        assertEquals("电脑端已主动断开，不会自动重连（21:25:00）", ConnLogFormat.summary(trace))
+    }
+
+    @Test
+    fun `revoked certificate is recorded and summarized`() {
+        val trace = connectedTrace + listOf("[21:26:00.000] Conn: revoked: bad_certificate")
+        assertEquals("已被电脑端吊销，请重新扫码配对（21:26:00）", ConnLogFormat.summary(trace))
+        assertEquals("连接被电脑端吊销（请重新扫码配对）", ConnLogFormat.entries(trace).first().text)
+    }
 }

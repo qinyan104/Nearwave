@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.hx.phonesync.protocol.PairUriParser
+import com.hx.phonesync.sync.ConnectionSnapshot
 import com.hx.phonesync.sync.PcDrive
 import com.hx.phonesync.sync.PcFsEntry
 import com.hx.phonesync.sync.RemoteClipboardEntry
@@ -133,12 +134,10 @@ fun PhoneSyncApp(
     onEnableBlurChange: (Boolean) -> Unit,
     floatingNavBar: Boolean,
     onFloatingNavBarChange: (Boolean) -> Unit,
-    online: Boolean,
-    manualDisconnect: Boolean,
+    connState: ConnectionSnapshot,
     pcIp: String,
     pcName: String,
     pcWallpaper: Bitmap?,
-    statusText: String,
     cacheCount: Int,
     a11yEnabled: Boolean,
     a11yReady: Boolean,
@@ -294,12 +293,10 @@ fun PhoneSyncApp(
                     AppTab.HOME.name -> HomeScreen(
                         enableBlur = enableBlur,
                         bottomInnerPadding = bottomInnerPadding,
-                        online = online,
-                        manualDisconnect = manualDisconnect,
+                        connState = connState,
                         pcIp = pcIp,
                         pcName = pcName,
                         pcWallpaper = pcWallpaper,
-                        statusText = statusText,
                         cacheCount = cacheCount,
                         a11yEnabled = a11yEnabled,
                         a11yReady = a11yReady,
@@ -327,7 +324,7 @@ fun PhoneSyncApp(
                         enableBlur = enableBlur,
                         bottomInnerPadding = bottomInnerPadding,
                         items = clipItems,
-                        online = online,
+                        online = connState.isOnline,
                         query = clipQuery,
                         onQueryChange = onClipQueryChange,
                         filter = clipFilter,
@@ -348,7 +345,7 @@ fun PhoneSyncApp(
                     AppTab.FILES.name -> FilesScreen(
                         enableBlur = enableBlur,
                         bottomInnerPadding = bottomInnerPadding,
-                        online = online,
+                        online = connState.isOnline,
                         currentPath = currentPath,
                         drives = drives,
                         entries = fsEntries,
