@@ -101,6 +101,8 @@ public sealed partial class MainWindow : Window
 
     private readonly Action _onQuit;
     private readonly HttpClient _http = new() { BaseAddress = new Uri(App.ApiBase), Timeout = TimeSpan.FromSeconds(2) };
+    private readonly HttpClient _sseHttp = new() { BaseAddress = new Uri(App.ApiBase), Timeout = Timeout.InfiniteTimeSpan };
+    private readonly CancellationTokenSource _sseCts = new();
     private readonly ObservableCollection<ClipboardItemVm> _items = [];
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _toastTimer;
@@ -194,12 +196,13 @@ public sealed partial class MainWindow : Window
             }
         };
 
-        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _pollTimer.Tick += async (_, _) =>
         {
             if (_isVisible) await RefreshAllAsync();
         };
         _pollTimer.Start();
+        _ = RunEventStreamLoopAsync(_sseCts.Token);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
         _toastTimer.Tick += (_, _) =>
@@ -228,12 +231,72 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            _sseCts.Cancel();
+            _sseCts.Dispose();
+            _sseHttp.Dispose();
             _pollTimer.Stop();
             _toastTimer.Stop();
             _searchTimer.Stop();
             TrayIcon.Dispose();
         }
         catch { }
+    }
+
+    private async Task RunEventStreamLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, "/api/events");
+                using var resp = await _sseHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    await Task.Delay(1500, ct);
+                    continue;
+                }
+                await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                using var reader = new System.IO.StreamReader(stream);
+                string? currentEvent = null;
+                while (!ct.IsCancellationRequested)
+                {
+                    var line = await reader.ReadLineAsync(ct);
+                    if (line is null) break;
+                    if (line.StartsWith("event:", StringComparison.Ordinal))
+                    {
+                        currentEvent = line["event:".Length..].Trim();
+                    }
+                    else if (line.Length == 0 && !string.IsNullOrEmpty(currentEvent))
+                    {
+                        var ev = currentEvent;
+                        currentEvent = null;
+                        if (ev is "state" or "ready")
+                        {
+                            DispatcherQueue.TryEnqueue(async () =>
+                            {
+                                _lastDevicesSig = "";
+                                await RefreshStatusAsync();
+                            });
+                        }
+                        else if (ev == "clipboard")
+                        {
+                            DispatcherQueue.TryEnqueue(async () =>
+                            {
+                                if (_isVisible) await RefreshListAsync();
+                            });
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                try { await Task.Delay(1500, ct); } catch { break; }
+            }
+        }
     }
 
     private void TogglePopover()
@@ -389,8 +452,19 @@ public sealed partial class MainWindow : Window
                     : GetThemeBrush("SystemFillColorNeutralBrush");
             FootDot.Fill = s.Paused
                 ? GetThemeBrush("SystemFillColorCautionBrush")
-                : GetThemeBrush("SystemFillColorSuccessBrush");
-            FootStatusText.Text = s.Paused ? "同步已暂停（点击恢复）" : "实时同步中";
+                : s.PeerConnected
+                    ? GetThemeBrush("SystemFillColorSuccessBrush")
+                    : GetThemeBrush("SystemFillColorNeutralBrush");
+            FootStatusText.Text = s.Paused
+                ? "同步已暂停（点击恢复）"
+                : s.PeerConnected
+                    ? "实时同步中"
+                    : "等待手机连接";
+            TrayIcon.ToolTipText = s.Paused
+                ? "咫尺 · 同步已暂停"
+                : s.PeerConnected
+                    ? $"咫尺 · 已连接 ({FriendlyDeviceName(s.PeerName, "手机")})"
+                    : "咫尺 · 等待手机连接";
 
             PairCodeText.Text = string.IsNullOrWhiteSpace(s.PairCode) ? "------" : s.PairCode;
             PairIpText.Text = string.IsNullOrWhiteSpace(s.PairIP) ? "IP: -" : $"IP: {s.PairIP}";
