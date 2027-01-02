@@ -121,10 +121,11 @@ func (p *PhoneFS) getClient() (string, *http.Client, error) {
 	tr := &http.Transport{
 		TLSClientConfig:       tlsCfg,
 		DialContext:           (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
-		MaxIdleConnsPerHost:   16,
-		ReadBufferSize:        512 * 1024,
-		WriteBufferSize:       512 * 1024,
-		ResponseHeaderTimeout: 5 * time.Second,
+		MaxIdleConnsPerHost:   24,
+		MaxConnsPerHost:       24,
+		ReadBufferSize:        1024 * 1024,
+		WriteBufferSize:       1024 * 1024,
+		ResponseHeaderTimeout: 60 * time.Second,
 	}
 	// No total body timeout so multi-GB video transfers never get aborted mid-stream.
 	p.client = &http.Client{Transport: tr, Timeout: 0}
@@ -183,7 +184,10 @@ func (p *PhoneFS) statRemote(rel string) (remoteEntry, error) {
 		return remoteEntry{}, err
 	}
 	u := fmt.Sprintf("https://%s:%d/api/v1/fs/stat?path=%s", ip, config.FilePort, url.QueryEscape(rel))
-	resp, err := client.Get(u)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	resp, err := client.Do(req)
 	if err != nil {
 		return remoteEntry{}, err
 	}
@@ -222,7 +226,10 @@ func (p *PhoneFS) listRemote(rel string) ([]remoteEntry, error) {
 		return nil, err
 	}
 	u := fmt.Sprintf("https://%s:%d/api/v1/fs/list?path=%s", ip, config.FilePort, url.QueryEscape(rel))
-	resp, err := client.Get(u)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +337,7 @@ func (p *PhoneFS) OpenFile(_ context.Context, name string, flag int, _ os.FileMo
 	rel := cleanRel(name)
 	isWrite := flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0
 	if isWrite {
-		return &remoteWriteFile{p: p, rel: rel}, nil
+		return newRemoteWriteFile(p, rel), nil
 	}
 	if rel == "" {
 		return &remoteFile{p: p, rel: "", info: remoteEntry{Name: "手机存储", IsDir: true, ModMs: time.Now().UnixMilli()}}, nil
@@ -631,40 +638,262 @@ func (f *remoteFile) Write(_ []byte) (int, error) {
 	return 0, os.ErrPermission
 }
 
+const (
+	uploadChunkSize = 4 * 1024 * 1024 // 4 MB parallel upload chunks
+	uploadWorkers   = 6               // bounded backpressure: max 6 * 4 MB = 24 MB RAM in flight
+)
+
+// remoteWriteFile streams writes directly to the phone over mTLS 1.3 without buffering the
+// entire file in RAM. Small files (< 4 MB) upload in a single 1-RTT PUT on Close; larger files
+// stream concurrently as 4 MB chunks with strict backpressure so Windows Explorer reflects the
+// real phone write speed and never shows fake SSD-cache progress.
 type remoteWriteFile struct {
 	p   *PhoneFS
 	rel string
-	buf bytes.Buffer
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	curBuf   []byte
+	nextOff  int64
+	totalLen int64
+	chunked  bool
+
+	sem chan struct{}
+	wg  sync.WaitGroup
+
+	errMu    sync.Mutex
+	firstErr error
 }
 
-func (w *remoteWriteFile) Write(p []byte) (int, error) {
-	return w.buf.Write(p)
+func newRemoteWriteFile(p *PhoneFS, rel string) *remoteWriteFile {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &remoteWriteFile{
+		p:      p,
+		rel:    rel,
+		ctx:    ctx,
+		cancel: cancel,
+		sem:    make(chan struct{}, uploadWorkers),
+	}
 }
 
-func (w *remoteWriteFile) Read(_ []byte) (int, error)         { return 0, io.EOF }
-func (w *remoteWriteFile) Seek(_ int64, _ int) (int64, error) { return int64(w.buf.Len()), nil }
-func (w *remoteWriteFile) Readdir(_ int) ([]os.FileInfo, error) {
-	return nil, os.ErrInvalid
+func (w *remoteWriteFile) getErr() error {
+	w.errMu.Lock()
+	defer w.errMu.Unlock()
+	return w.firstErr
 }
-func (w *remoteWriteFile) Stat() (os.FileInfo, error) {
-	return remoteFileInfo{remoteEntry{Name: path.Base(w.rel), Size: int64(w.buf.Len()), ModMs: time.Now().UnixMilli()}}, nil
+
+func (w *remoteWriteFile) setErr(err error) {
+	if err == nil {
+		return
+	}
+	w.errMu.Lock()
+	if w.firstErr == nil {
+		w.firstErr = err
+		w.cancel()
+	}
+	w.errMu.Unlock()
 }
-func (w *remoteWriteFile) Close() error {
+
+func (w *remoteWriteFile) dispatchChunk(offset int64, data []byte) error {
+	if err := w.getErr(); err != nil {
+		return err
+	}
+	// Backpressure: wait for one of the 6 concurrent upload slots before accepting more bytes.
+	select {
+	case w.sem <- struct{}{}:
+	case <-w.ctx.Done():
+		if err := w.getErr(); err != nil {
+			return err
+		}
+		return w.ctx.Err()
+	}
+
+	w.chunked = true
+	w.wg.Add(1)
+	go func(off int64, chunk []byte) {
+		defer w.wg.Done()
+		defer func() { <-w.sem }()
+		if err := w.uploadChunk(off, chunk); err != nil {
+			w.setErr(err)
+		}
+	}(offset, data)
+	return nil
+}
+
+func (w *remoteWriteFile) uploadChunk(offset int64, chunk []byte) error {
 	ip, client, err := w.p.getClient()
 	if err != nil {
 		return err
 	}
-	u := fmt.Sprintf("https://%s:%d/api/v1/fs/file?path=%s", ip, config.FilePort, url.QueryEscape(w.rel))
-	req, _ := http.NewRequest(http.MethodPut, u, bytes.NewReader(w.buf.Bytes()))
-	req.ContentLength = int64(w.buf.Len())
+	u := fmt.Sprintf("https://%s:%d/api/v1/fs/chunk?path=%s&offset=%d",
+		ip, config.FilePort, url.QueryEscape(w.rel), offset)
+	req, err := http.NewRequestWithContext(w.ctx, http.MethodPut, u, bytes.NewReader(chunk))
+	if err != nil {
+		return err
+	}
+	req.ContentLength = int64(len(chunk))
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("upload failed: http %d", resp.StatusCode)
+		return fmt.Errorf("chunk upload failed (off=%d): http %d: %s", offset, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	w.p.invalidateCache(w.rel)
 	return nil
+}
+
+func (w *remoteWriteFile) Write(p []byte) (int, error) {
+	if err := w.getErr(); err != nil {
+		return 0, err
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+
+	written := 0
+	for len(p) > 0 {
+		if w.curBuf == nil {
+			w.curBuf = make([]byte, 0, uploadChunkSize)
+		}
+		space := uploadChunkSize - len(w.curBuf)
+		take := len(p)
+		if take > space {
+			take = space
+		}
+		w.curBuf = append(w.curBuf, p[:take]...)
+		p = p[take:]
+		written += take
+		w.totalLen += int64(take)
+
+		if len(w.curBuf) == uploadChunkSize {
+			chunk := w.curBuf
+			off := w.nextOff
+			w.curBuf = nil
+			w.nextOff += int64(len(chunk))
+			if err := w.dispatchChunk(off, chunk); err != nil {
+				return written, err
+			}
+		}
+	}
+	return written, nil
+}
+
+func (w *remoteWriteFile) Read(_ []byte) (int, error)         { return 0, io.EOF }
+func (w *remoteWriteFile) Seek(_ int64, _ int) (int64, error) { return w.totalLen, nil }
+func (w *remoteWriteFile) Readdir(_ int) ([]os.FileInfo, error) {
+	return nil, os.ErrInvalid
+}
+func (w *remoteWriteFile) Stat() (os.FileInfo, error) {
+	return remoteFileInfo{remoteEntry{Name: path.Base(w.rel), Size: w.totalLen, ModMs: time.Now().UnixMilli()}}, nil
+}
+
+func (w *remoteWriteFile) abortRemotePart() {
+	ip, client, err := w.p.getClient()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	u := fmt.Sprintf("https://%s:%d/api/v1/fs/part?path=%s", ip, config.FilePort, url.QueryEscape(w.rel))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	if resp, err := client.Do(req); err == nil && resp != nil {
+		_ = resp.Body.Close()
+	}
+}
+
+func (w *remoteWriteFile) Close() error {
+	defer w.cancel()
+
+	// Fast path for small files (< 4 MB, including 0-byte probes): single 1-RTT PUT.
+	if !w.chunked {
+		if err := w.getErr(); err != nil {
+			return err
+		}
+		ip, client, err := w.p.getClient()
+		if err != nil {
+			return err
+		}
+		u := fmt.Sprintf("https://%s:%d/api/v1/fs/file?path=%s", ip, config.FilePort, url.QueryEscape(w.rel))
+		data := w.curBuf
+		w.curBuf = nil
+		req, err := http.NewRequest(http.MethodPut, u, bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+		req.ContentLength = int64(len(data))
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("upload failed: http %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		w.updateStatCache()
+		return nil
+	}
+
+	// Chunked path: flush any trailing partial chunk, wait for all workers, then atomically commit.
+	if len(w.curBuf) > 0 && w.getErr() == nil {
+		chunk := w.curBuf
+		off := w.nextOff
+		w.curBuf = nil
+		w.nextOff += int64(len(chunk))
+		if err := w.dispatchChunk(off, chunk); err != nil {
+			w.setErr(err)
+		}
+	}
+	w.wg.Wait()
+
+	if err := w.getErr(); err != nil {
+		w.abortRemotePart()
+		return err
+	}
+
+	ip, client, err := w.p.getClient()
+	if err != nil {
+		w.abortRemotePart()
+		return err
+	}
+	u := fmt.Sprintf("https://%s:%d/api/v1/fs/commit?path=%s&size=%d",
+		ip, config.FilePort, url.QueryEscape(w.rel), w.totalLen)
+	req, err := http.NewRequest(http.MethodPost, u, nil)
+	if err != nil {
+		w.abortRemotePart()
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		w.abortRemotePart()
+		return err
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		w.abortRemotePart()
+		return fmt.Errorf("commit failed: http %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	w.updateStatCache()
+	return nil
+}
+
+func (w *remoteWriteFile) updateStatCache() {
+	w.p.invalidateCache(w.rel)
+	w.p.mu.Lock()
+	w.p.statCache[w.rel] = statCacheItem{
+		expires: time.Now().Add(cacheTTL),
+		exists:  true,
+		entry: remoteEntry{
+			Name:  path.Base(w.rel),
+			IsDir: false,
+			Size:  w.totalLen,
+			ModMs: time.Now().UnixMilli(),
+		},
+	}
+	w.p.mu.Unlock()
 }

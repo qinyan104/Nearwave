@@ -1,6 +1,7 @@
 package com.hx.phonesync.media
 
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -18,6 +19,8 @@ import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -37,20 +40,21 @@ class PhoneFileServer(
     private val localIdentity: LocalIdentity
 ) {
     private val executor = ThreadPoolExecutor(
-        4,
-        24,
+        12,
+        32,
         30L,
         TimeUnit.SECONDS,
-        LinkedBlockingQueue(128),
+        LinkedBlockingQueue(256),
         ThreadPoolExecutor.CallerRunsPolicy()
     )
     private val lifecycleLock = Any()
     private val activeSockets = CopyOnWriteArraySet<SSLSocket>()
+    private val partInitLocks = ConcurrentHashMap<String, Any>()
     @Volatile
     private var running = false
     private var serverSocket: SSLServerSocket? = null
     private val storageRoot: File by lazy { Environment.getExternalStorageDirectory().canonicalFile }
-    private val bufSize = 256 * 1024
+    private val bufSize = 512 * 1024
 
     fun isRunning(): Boolean = running
 
@@ -113,7 +117,10 @@ class PhoneFileServer(
         // Clients (Explorer / rclone / video players) routinely abort Range reads on seek/preview;
         // never let a normal client disconnect crash the whole app process.
         runCatching {
-            sock.soTimeout = 30_000
+            sock.soTimeout = 120_000
+            runCatching { sock.tcpNoDelay = true }
+            runCatching { sock.sendBufferSize = 2 * 1024 * 1024 }
+            runCatching { sock.receiveBufferSize = 2 * 1024 * 1024 }
             sock.use {
                 val ins = BufferedInputStream(it.inputStream, bufSize)
                 val out = BufferedOutputStream(it.outputStream, bufSize)
@@ -153,6 +160,9 @@ class PhoneFileServer(
                         pathOnly == "/api/v1/fs/stat" -> handleFsStat(out, relPath, keepAlive)
                         pathOnly == "/api/v1/fs/file" && method == "GET" -> handleFsGet(out, relPath, rangeHeader, keepAlive)
                         pathOnly == "/api/v1/fs/file" && method == "PUT" -> handleFsPut(ins, out, relPath, contentLength, keepAlive)
+                        pathOnly == "/api/v1/fs/chunk" && method == "PUT" -> handleFsChunkPut(ins, out, relPath, getQueryParam(query, "offset").toLongOrNull() ?: -1L, contentLength, keepAlive)
+                        pathOnly == "/api/v1/fs/commit" && method == "POST" -> handleFsCommit(out, relPath, getQueryParam(query, "size").toLongOrNull() ?: -1L, keepAlive)
+                        pathOnly == "/api/v1/fs/part" && method == "DELETE" -> handleFsAbortPart(out, relPath, keepAlive)
                         pathOnly == "/api/v1/fs/file" && method == "DELETE" -> handleFsDelete(out, relPath, keepAlive)
                         pathOnly == "/api/v1/fs/mkdir" && method == "POST" -> handleFsMkdir(out, relPath, keepAlive)
 
@@ -301,20 +311,140 @@ class PhoneFileServer(
         out.flush()
     }
 
+    private fun partFileFor(target: File): File =
+        File(target.parentFile ?: storageRoot, ".nearwave.part.${target.name}")
+
+    private fun triggerMediaScan(file: File) {
+        if (file.length() <= 0L) return
+        runCatching {
+            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
+        }
+    }
+
     private fun handleFsPut(ins: BufferedInputStream, out: OutputStream, relPath: String, contentLength: Long, keepAlive: Boolean) {
         val f = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
-        f.parentFile?.mkdirs()
-        val buf = ByteArray(bufSize)
-        FileOutputStream(f).use { fos ->
-            var rem = contentLength
-            while (rem > 0) {
-                val n = ins.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
-                if (n <= 0) break
-                fos.write(buf, 0, n)
-                rem -= n
-            }
+        if (contentLength < 0L) {
+            return sendText(out, "400 Bad Request", "invalid content-length", keepAlive)
         }
-        sendJson(out, """{"ok":true,"size":${f.length()}}""", keepAlive)
+        val part = partFileFor(f)
+        try {
+            f.parentFile?.mkdirs()
+            val buf = ByteArray(bufSize)
+            var received = 0L
+            FileOutputStream(part).use { fos ->
+                var rem = contentLength
+                while (rem > 0) {
+                    val n = ins.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
+                    if (n <= 0) break
+                    fos.write(buf, 0, n)
+                    rem -= n
+                    received += n
+                }
+            }
+            if (received != contentLength) {
+                part.delete()
+                return sendText(out, "400 Bad Request", "incomplete upload", false)
+            }
+            if (!part.renameTo(f)) {
+                f.delete()
+                if (!part.renameTo(f)) {
+                    part.delete()
+                    return sendText(out, "500 Internal Server Error", "commit rename failed", keepAlive)
+                }
+            }
+            triggerMediaScan(f)
+            sendJson(out, """{"ok":true,"size":${f.length()}}""", keepAlive)
+        } catch (e: Exception) {
+            runCatching { part.delete() }
+            sendText(out, "500 Internal Server Error", e.message ?: "write failed", false)
+        }
+    }
+
+    private fun handleFsChunkPut(
+        ins: BufferedInputStream,
+        out: OutputStream,
+        relPath: String,
+        offset: Long,
+        contentLength: Long,
+        keepAlive: Boolean
+    ) {
+        val f = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        if (offset < 0L || contentLength < 0L) {
+            return sendText(out, "400 Bad Request", "invalid offset or length", keepAlive)
+        }
+        val part = partFileFor(f)
+        try {
+            val initLock = partInitLocks.computeIfAbsent(part.path) { Any() }
+            synchronized(initLock) {
+                f.parentFile?.mkdirs()
+                if (!part.exists()) {
+                    part.createNewFile()
+                }
+            }
+
+            val buf = ByteArray(bufSize)
+            var pos = offset
+            var received = 0L
+            RandomAccessFile(part, "rw").use { raf ->
+                val ch = raf.channel
+                var rem = contentLength
+                while (rem > 0) {
+                    val n = ins.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
+                    if (n <= 0) break
+                    val bb = ByteBuffer.wrap(buf, 0, n)
+                    while (bb.hasRemaining()) {
+                        val written = ch.write(bb, pos)
+                        pos += written
+                    }
+                    rem -= n
+                    received += n
+                }
+            }
+            if (received != contentLength) {
+                return sendText(out, "400 Bad Request", "incomplete chunk", false)
+            }
+            sendJson(out, """{"ok":true,"offset":$offset,"size":$received}""", keepAlive)
+        } catch (e: Exception) {
+            sendText(out, "500 Internal Server Error", e.message ?: "chunk write failed", false)
+        }
+    }
+
+    private fun handleFsCommit(out: OutputStream, relPath: String, expectedSize: Long, keepAlive: Boolean) {
+        val f = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        val part = partFileFor(f)
+        val initLock = partInitLocks.computeIfAbsent(part.path) { Any() }
+        try {
+            synchronized(initLock) {
+                if (!part.exists()) {
+                    return sendText(out, "404 Not Found", "part file missing", keepAlive)
+                }
+                if (expectedSize >= 0L) {
+                    RandomAccessFile(part, "rw").use { raf ->
+                        raf.setLength(expectedSize)
+                    }
+                }
+                if (!part.renameTo(f)) {
+                    f.delete()
+                    if (!part.renameTo(f)) {
+                        return sendText(out, "500 Internal Server Error", "commit rename failed", keepAlive)
+                    }
+                }
+            }
+            partInitLocks.remove(part.path)
+            triggerMediaScan(f)
+            sendJson(out, """{"ok":true,"size":${f.length()}}""", keepAlive)
+        } catch (e: Exception) {
+            partInitLocks.remove(part.path)
+            sendText(out, "500 Internal Server Error", e.message ?: "commit failed", keepAlive)
+        }
+    }
+
+    private fun handleFsAbortPart(out: OutputStream, relPath: String, keepAlive: Boolean) {
+        val f = resolveSafeFile(relPath) ?: return sendText(out, "403 Forbidden", "invalid path", keepAlive)
+        val part = partFileFor(f)
+        partInitLocks.remove(part.path)
+        runCatching { part.delete() }
+        sendJson(out, """{"ok":true}""", keepAlive)
     }
 
     private fun handleFsMkdir(out: OutputStream, relPath: String, keepAlive: Boolean) {
