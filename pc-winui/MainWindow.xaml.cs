@@ -781,7 +781,41 @@ public sealed partial class MainWindow : Window
             screenFallback.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x16, 0x18, 0x1E), Offset = 1.0 });
         }
 
-        // Edge-to-edge miniature phone frame (34x62) with zero inner black bezel gap
+        // Precision machined-titanium smartphone miniature (36x66) with metallic bezel sheen,
+        // side hardware keys, OLED glass reflection, micro speaker pill & home bar.
+        var host = new Grid
+        {
+            Width = 36,
+            Height = 66,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        // Subtle side volume rocker & power button protruding on the right edge
+        var sideKeyBrush = new SolidColorBrush(online
+            ? Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)
+            : Windows.UI.Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+        host.Children.Add(new Border
+        {
+            Width = 1.5,
+            Height = 8,
+            CornerRadius = new CornerRadius(0, 1, 1, 0),
+            Background = sideKeyBrush,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 14, 0, 0)
+        });
+        host.Children.Add(new Border
+        {
+            Width = 1.5,
+            Height = 5,
+            CornerRadius = new CornerRadius(0, 1, 1, 0),
+            Background = sideKeyBrush,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 25, 0, 0)
+        });
+
+        // Screen content (live wallpaper + subtle diagonal OLED glass reflection + micro earpiece + home bar)
         var screenGrid = new Grid
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -791,7 +825,7 @@ public sealed partial class MainWindow : Window
         {
             var wpBmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
             {
-                DecodePixelWidth = 128,
+                DecodePixelWidth = 180,
                 UriSource = new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}")
             };
             screenGrid.Children.Add(new Image
@@ -803,40 +837,96 @@ public sealed partial class MainWindow : Window
                 Opacity = online ? 0.96 : 0.34
             });
         }
-        // Subtle punch-hole camera dot + gesture bar for authentic smartphone silhouette
-        screenGrid.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+
+        // Diagonal OLED glass specular sheen (gives authentic curved-glass depth over flat image)
+        var glassSheen = new LinearGradientBrush
         {
-            Width = 3,
-            Height = 3,
-            Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0xB8, 0x00, 0x00, 0x00)),
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(1, 0.85)
+        };
+        glassSheen.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF), Offset = 0.0 });
+        glassSheen.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), Offset = 0.34 });
+        glassSheen.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Offset = 0.42 });
+        glassSheen.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x18, 0x00, 0x00, 0x00), Offset = 1.0 });
+        screenGrid.Children.Add(new Border
+        {
+            Background = glassSheen,
+            IsHitTestVisible = false
+        });
+
+        // Subtle dark micro earpiece slot tucked near top bezel (replaces harsh floating black dot)
+        screenGrid.Children.Add(new Border
+        {
+            Width = 7,
+            Height = 1.6,
+            CornerRadius = new CornerRadius(1),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0x00, 0x00, 0x00)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 3.5, 0, 0)
+            Margin = new Thickness(0, 2.5, 0, 0)
         });
+
+        // Whisper-fine bottom gesture pill
         screenGrid.Children.Add(new Border
         {
             Width = 10,
-            Height = 1.5,
+            Height = 1.2,
             CornerRadius = new CornerRadius(1),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(online ? (byte)0xB8 : (byte)0x48, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(online ? (byte)0xA8 : (byte)0x42, 0xFF, 0xFF, 0xFF)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 3.5)
+            Margin = new Thickness(0, 0, 0, 2.5)
         });
 
-        return new Border
+        // Brushed titanium metallic outer rim gradient (top-left bright specular -> mid satin -> subtle bottom-right glint)
+        var rimBrush = new LinearGradientBrush
         {
-            Width = 34,
-            Height = 62,
-            CornerRadius = new CornerRadius(7),
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(1, 1)
+        };
+        if (online)
+        {
+            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF), Offset = 0.0 });
+            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x3D, 0xC8, 0xD4, 0xE8), Offset = 0.48 });
+            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x7A, 0xFF, 0xFF, 0xFF), Offset = 1.0 });
+        }
+        else
+        {
+            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF), Offset = 0.0 });
+            rimBrush.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF), Offset = 1.0 });
+        }
+
+        // Ultra-thin dark OLED inner glass lip (0.75px) nested inside the brushed titanium rim
+        var innerOled = new Border
+        {
+            CornerRadius = new CornerRadius(6.8),
             Background = screenFallback,
-            BorderBrush = new SolidColorBrush(online
-                ? Windows.UI.Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF)
-                : Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(1.25),
-            VerticalAlignment = VerticalAlignment.Center,
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD8, 0x0B, 0x0D, 0x12)),
+            BorderThickness = new Thickness(0.75),
             Child = screenGrid
         };
+
+        // Grounding soft shadow halo around the chassis
+        var shadowHalo = new Border
+        {
+            Width = 34.5,
+            Height = 65,
+            CornerRadius = new CornerRadius(8.8),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x42, 0x00, 0x00, 0x00)),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderBrush = rimBrush,
+                BorderThickness = new Thickness(1.15),
+                Child = innerOled
+            }
+        };
+
+        host.Children.Add(shadowHalo);
+        return host;
     }
 
     private async Task RefreshPeerWallpaperAsync()

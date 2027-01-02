@@ -46,6 +46,13 @@ func TestEncodePairQRPNG(t *testing.T) {
 	if len(pngBytes) < 100 || !bytes.HasPrefix(pngBytes, pngMagic) {
 		t.Fatalf("expected valid PNG bytes, got len=%d", len(pngBytes))
 	}
+	glassBytes, err := EncodePairQRGlassPNG(uri, 256)
+	if err != nil {
+		t.Fatalf("EncodePairQRGlassPNG failed: %v", err)
+	}
+	if len(glassBytes) < 100 || !bytes.HasPrefix(glassBytes, pngMagic) {
+		t.Fatalf("expected valid glass PNG bytes, got len=%d", len(glassBytes))
+	}
 }
 
 func TestIsVirtualInterfaceName(t *testing.T) {

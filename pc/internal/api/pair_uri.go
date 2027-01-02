@@ -1,8 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"fmt"
+	"image"
 	"image/color"
+	"image/png"
+	"math"
 	"net"
 	"net/url"
 	"sort"
@@ -146,21 +150,115 @@ func EncodePairQRPNG(uri string, size int) ([]byte, error) {
 	return qrcode.Encode(uri, qrcode.Medium, size)
 }
 
-// EncodePairQRGlassPNG renders a borderless pure-white QR code on a transparent background
-// for dark translucent glass / Acrylic surfaces (paired with Android MIXED_SCAN decoding).
+// EncodePairQRGlassPNG renders an anti-aliased, softly rounded, semi-transparent frosted white
+// QR code on a transparent background for dark translucent glass / Acrylic surfaces
+// (paired with Android MIXED_SCAN decoding).
 func EncodePairQRGlassPNG(uri string, size int) ([]byte, error) {
 	if strings.TrimSpace(uri) == "" {
 		return nil, fmt.Errorf("empty pair uri")
 	}
 	if size <= 0 {
-		size = 256
+		size = 512
 	}
 	q, err := qrcode.New(uri, qrcode.Medium)
 	if err != nil {
 		return nil, err
 	}
 	q.DisableBorder = true
-	q.BackgroundColor = color.Transparent
-	q.ForegroundColor = color.NRGBA{R: 255, G: 255, B: 255, A: 242}
-	return q.PNG(size)
+	bm := q.Bitmap()
+	n := len(bm)
+	if n == 0 {
+		return nil, fmt.Errorf("empty qr bitmap")
+	}
+
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	cell := float64(size) / float64(n)
+	const maxAlpha = 186.0 // ~73% translucent frosted glass white
+
+	inFinder := func(r, c int) bool {
+		return (r < 7 && c < 7) || (r < 7 && c >= n-7) || (r >= n-7 && c < 7)
+	}
+
+	// Signed distance to axis-aligned rounded box centered at (cx, cy) with half-sizes (hx, hy) and corner radius rad.
+	sdRoundBox := func(px, py, cx, cy, hx, hy, rad float64) float64 {
+		qx := math.Abs(px-cx) - (hx - rad)
+		qy := math.Abs(py-cy) - (hy - rad)
+		ox := math.Max(qx, 0)
+		oy := math.Max(qy, 0)
+		return math.Hypot(ox, oy) + math.Min(math.Max(qx, qy), 0) - rad
+	}
+
+	blendPixel := func(x, y int, cov float64) {
+		if x < 0 || y < 0 || x >= size || y >= size || cov <= 0 {
+			return
+		}
+		if cov > 1 {
+			cov = 1
+		}
+		a := uint8(math.Round(cov * maxAlpha))
+		cur := img.NRGBAAt(x, y)
+		if a > cur.A {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: a})
+		}
+	}
+
+	// Draw 3 smooth rounded finder eyes (7x7 outer ring + 3x3 inner rounded square).
+	finders := [][2]int{{0, 0}, {0, n - 7}, {n - 7, 0}}
+	for _, f := range finders {
+		cx := (float64(f[1]) + 3.5) * cell
+		cy := (float64(f[0]) + 3.5) * cell
+		x0 := int(math.Floor(float64(f[1])*cell)) - 1
+		y0 := int(math.Floor(float64(f[0])*cell)) - 1
+		x1 := int(math.Ceil(float64(f[1]+7)*cell)) + 1
+		y1 := int(math.Ceil(float64(f[0]+7)*cell)) + 1
+		for y := y0; y <= y1; y++ {
+			py := float64(y) + 0.5
+			for x := x0; x <= x1; x++ {
+				px := float64(x) + 0.5
+				dOuter := sdRoundBox(px, py, cx, cy, 3.5*cell, 3.5*cell, 1.85*cell)
+				dHole := sdRoundBox(px, py, cx, cy, 2.5*cell, 2.5*cell, 1.05*cell)
+				dRing := math.Max(dOuter, -dHole)
+				dInner := sdRoundBox(px, py, cx, cy, 1.5*cell, 1.5*cell, 0.85*cell)
+				d := math.Min(dRing, dInner)
+				cov := 0.5 - d
+				if cov > 0 {
+					blendPixel(x, y, cov)
+				}
+			}
+		}
+	}
+
+	// Draw softly rounded data modules with subtle spacing for crisp frosted-glass texture.
+	halfMod := 0.44 * cell
+	modRad := 0.24 * cell
+	for r := 0; r < n; r++ {
+		for c := 0; c < n; c++ {
+			if !bm[r][c] || inFinder(r, c) {
+				continue
+			}
+			cx := (float64(c) + 0.5) * cell
+			cy := (float64(r) + 0.5) * cell
+			x0 := int(math.Floor(cx-halfMod)) - 1
+			y0 := int(math.Floor(cy-halfMod)) - 1
+			x1 := int(math.Ceil(cx+halfMod)) + 1
+			y1 := int(math.Ceil(cy+halfMod)) + 1
+			for y := y0; y <= y1; y++ {
+				py := float64(y) + 0.5
+				for x := x0; x <= x1; x++ {
+					px := float64(x) + 0.5
+					d := sdRoundBox(px, py, cx, cy, halfMod, halfMod, modRad)
+					cov := 0.5 - d
+					if cov > 0 {
+						blendPixel(x, y, cov)
+					}
+				}
+			}
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

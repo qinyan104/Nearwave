@@ -405,7 +405,7 @@ func NewLocalHandler(
 			err      error
 		)
 		if strings.EqualFold(r.URL.Query().Get("style"), "glass") {
-			pngBytes, err = EncodePairQRGlassPNG(uri, 256)
+			pngBytes, err = EncodePairQRGlassPNG(uri, 512)
 		} else {
 			pngBytes, err = EncodePairQRPNG(uri, 256)
 		}
