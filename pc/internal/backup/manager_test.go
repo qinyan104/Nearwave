@@ -181,4 +181,23 @@ func TestIncrementalBackupStrategy2AndResumableLargeFile(t *testing.T) {
 	if gotImg, err := os.ReadFile(imgDest); err != nil || !bytes.Equal(gotImg, smallPayload) {
 		t.Fatalf("auto-healed image mismatch: err=%v", err)
 	}
+
+	// Run 4 (same-size edit detection via mtime): modify content with exact same length & newer mtime -> must re-pull!
+	editedPayload := []byte("HELLO-EDITED-NOTES-BYTES-1234567890!!")
+	if len(editedPayload) != len(smallPayload) {
+		t.Fatalf("test setup: expected identical byte length")
+	}
+	files["DCIM/Camera/IMG_001.jpg"] = editedPayload
+	origModMs += 10_000 // +10s newer mtime
+	if err := mgr.Start(); err != nil {
+		t.Fatalf("start run 4 failed: %v", err)
+	}
+	st4 := waitDone()
+	if st4.State != "completed" || st4.CopiedFiles != 3 {
+		// All 3 mock entries share origModMs, so bumping origModMs by 10s updates all 3
+		t.Fatalf("expected mtime bump to trigger re-pull, got %+v", st4)
+	}
+	if gotEdited, err := os.ReadFile(imgDest); err != nil || !bytes.Equal(gotEdited, editedPayload) {
+		t.Fatalf("expected same-size edited file to be updated atomically")
+	}
 }

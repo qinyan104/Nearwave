@@ -122,6 +122,9 @@ public sealed partial class MainWindow : Window
     private bool _backupRunning;
     private bool _suppressBackupToggles;
     private BackupConfigDto _backupConfig = new();
+    private List<RemoteAlbumDto> _cachedBackupAlbums = [];
+    private long _backupAlbumsFetchedMs;
+    private bool _backupAlbumsLoading;
     private bool _diagRunning;
     private string _lastDiagCopyText = "";
     private string _fullFingerprint = "";
@@ -957,14 +960,59 @@ public sealed partial class MainWindow : Window
         ToggleBackupCfgBtn.Content = _showBackupConfig ? "收起" : "配置";
         if (_showBackupConfig)
         {
-            await RefreshBackupAsync();
-            await RefreshBackupAlbumsAsync();
+            // Render immediately from pre-warmed cache (zero wait / zero flicker) when available.
+            if (_cachedBackupAlbums.Count > 0)
+            {
+                if (BackupAlbumsList.Children.Count == 0 || BackupAlbumsList.Children[0] is not CheckBox)
+                {
+                    RenderBackupAlbumsList(_cachedBackupAlbums);
+                }
+                else
+                {
+                    SyncBackupAlbumCheckboxesInPlace();
+                }
+                _ = RefreshBackupAsync();
+                if (NowMs() - _backupAlbumsFetchedMs > 30_000)
+                {
+                    _ = PrewarmBackupAlbumsAsync();
+                }
+            }
+            else
+            {
+                await RefreshBackupAsync();
+                await RefreshBackupAlbumsAsync(forceRefresh: false);
+            }
+        }
+    }
+
+    private async Task PrewarmBackupAlbumsAsync()
+    {
+        if (_backupAlbumsLoading) return;
+        if (_cachedBackupAlbums.Count > 0 && NowMs() - _backupAlbumsFetchedMs < 30_000) return;
+        _backupAlbumsLoading = true;
+        try
+        {
+            var albums = await _diagHttp.GetFromJsonAsync<List<RemoteAlbumDto>>("/api/backup/albums") ?? [];
+            if (albums.Count > 0)
+            {
+                _cachedBackupAlbums = albums;
+                _backupAlbumsFetchedMs = NowMs();
+                if (_showBackupConfig)
+                {
+                    RenderBackupAlbumsList(albums);
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            _backupAlbumsLoading = false;
         }
     }
 
     private async void RefreshBackupAlbums_Click(object sender, RoutedEventArgs e)
     {
-        int count = await RefreshBackupAlbumsAsync();
+        int count = await RefreshBackupAlbumsAsync(forceRefresh: true);
         ShowToast(count > 0 ? $"已刷新 {count} 个手机相册" : "未获取到手机相册");
     }
 
@@ -987,27 +1035,48 @@ public sealed partial class MainWindow : Window
         // If phone added a new custom path not yet in the list, refresh the full list.
         if (rendered.Count > 0 && selectedSet.Any(p => !rendered.Contains(p)))
         {
-            _ = RefreshBackupAlbumsAsync();
+            RenderBackupAlbumsList(_cachedBackupAlbums);
         }
     }
 
-    private async Task<int> RefreshBackupAlbumsAsync()
+    private async Task<int> RefreshBackupAlbumsAsync(bool forceRefresh = false)
     {
-        BackupAlbumsList.Children.Clear();
-        BackupAlbumsList.Children.Add(new TextBlock
+        if (_cachedBackupAlbums.Count == 0 || forceRefresh)
         {
-            Text = "正在读取手机相册列表...",
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
-        });
+            if (BackupAlbumsList.Children.Count == 0)
+            {
+                BackupAlbumsList.Children.Add(new TextBlock
+                {
+                    Text = "正在读取手机相册列表...",
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
+                });
+            }
+        }
 
         List<RemoteAlbumDto> albums = [];
         try
         {
-            albums = await _diagHttp.GetFromJsonAsync<List<RemoteAlbumDto>>("/api/backup/albums") ?? [];
+            var url = forceRefresh ? "/api/backup/albums?refresh=1" : "/api/backup/albums";
+            albums = await _diagHttp.GetFromJsonAsync<List<RemoteAlbumDto>>(url) ?? [];
+            if (albums.Count > 0)
+            {
+                _cachedBackupAlbums = albums;
+                _backupAlbumsFetchedMs = NowMs();
+            }
         }
         catch { }
 
+        if (albums.Count == 0 && _cachedBackupAlbums.Count > 0)
+        {
+            albums = _cachedBackupAlbums;
+        }
+        return RenderBackupAlbumsList(albums);
+    }
+
+    private int RenderBackupAlbumsList(List<RemoteAlbumDto> sourceAlbums)
+    {
+        var albums = new List<RemoteAlbumDto>(sourceAlbums);
         var currentPaths = _backupConfig.SelectedPaths ?? [];
         var selectedSet = new HashSet<string>(currentPaths, StringComparer.OrdinalIgnoreCase);
         // Ensure any previously selected path (e.g. custom folder or while phone offline) stays visible.
@@ -1588,6 +1657,7 @@ public sealed partial class MainWindow : Window
             _ = RefreshDevicesAsync();
             _ = RefreshStatusAsync();
             _ = RefreshBackupAsync();
+            _ = PrewarmBackupAlbumsAsync();
         }
         else
         {

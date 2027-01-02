@@ -115,10 +115,9 @@ func DefaultTargetDir() string {
 }
 
 func DefaultSelectedPaths() []string {
+	// DCIM/Camera is universal across Android OEMs; other albums & folders are chosen dynamically.
 	return []string{
 		"DCIM/Camera",
-		"DCIM/Screenshots",
-		"DCIM/ScreenRecorder",
 	}
 }
 
@@ -215,7 +214,7 @@ func (m *Manager) OnPeerConnected() {
 }
 
 // FetchPhoneAlbums queries the connected phone's MediaStore album inventory over pinned mTLS.
-func (m *Manager) FetchPhoneAlbums(ctx context.Context) ([]RemoteAlbum, error) {
+func (m *Manager) FetchPhoneAlbums(ctx context.Context, forceRefresh bool) ([]RemoteAlbum, error) {
 	if m.peerFn == nil {
 		return nil, errors.New("手机未连接")
 	}
@@ -232,6 +231,9 @@ func (m *Manager) FetchPhoneAlbums(ctx context.Context) ([]RemoteAlbum, error) {
 		scheme = "http"
 	}
 	u := fmt.Sprintf("%s://%s:%d/api/v1/media/albums", scheme, peerIP, m.filePort)
+	if forceRefresh {
+		u += "?refresh=1"
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -352,8 +354,8 @@ func (m *Manager) runBackup(ctx context.Context, cfg Config, peerID, peerIP stri
 		}
 	}
 
-	// 2. Strategy 2 diff: check actual PC disk existence + exact file size.
-	//    Missing or size-mismatched files are queued; existing matching files are skipped.
+	// 2. Strategy 2 diff: check actual PC disk existence + exact file size + mtime (<= 2s tolerance).
+	//    Missing, size-mismatched, or edited (newer mtime) files are queued; unchanged files are skipped.
 	type pullTask struct {
 		entry    WalkEntry
 		destPath string
@@ -367,7 +369,7 @@ func (m *Manager) runBackup(ctx context.Context, cfg Config, peerID, peerIP stri
 		if err != nil {
 			continue
 		}
-		if !ShouldPullFile(destPath, e.Size) {
+		if !ShouldPullFile(destPath, e.Size, e.ModMs) {
 			skipped++
 			continue
 		}
@@ -377,6 +379,18 @@ func (m *Manager) runBackup(ctx context.Context, cfg Config, peerID, peerIP stri
 			largeTasks = append(largeTasks, t)
 		} else {
 			smallTasks = append(smallTasks, t)
+		}
+	}
+
+	// Pre-flight disk space check so we never fill up the target drive mid-transfer.
+	if totalBytes > 0 {
+		if avail, err := availableDiskBytes(cfg.TargetDir); err == nil {
+			const safetyHeadroom = 64 << 20 // 64 MB breathing room
+			need := uint64(totalBytes) + safetyHeadroom
+			if avail < need {
+				m.finishWithError(fmt.Errorf("目标磁盘空间不足：剩余 %s，本次备份需要 %s", formatBytes(int64(avail)), formatBytes(totalBytes)))
+				return
+			}
 		}
 	}
 
@@ -860,13 +874,27 @@ func ResolveDestPath(targetDir, phoneRelPath string) (string, error) {
 	return destAbs, nil
 }
 
-// ShouldPullFile implements Strategy 2: skip only if file exists on PC disk with exact matching byte size.
-func ShouldPullFile(destPath string, remoteSize int64) bool {
+// ShouldPullFile implements Strategy 2+: skip only if the file exists on PC disk,
+// matches exact byte size, and (when remoteModMs > 0) matches modification time within 2 seconds.
+// This keeps photo/video skips instant while catching same-size edits in notes/docs/music tags.
+func ShouldPullFile(destPath string, remoteSize int64, remoteModMs int64) bool {
 	info, err := os.Stat(destPath)
 	if err != nil || info.IsDir() {
 		return true
 	}
-	return info.Size() != remoteSize
+	if info.Size() != remoteSize {
+		return true
+	}
+	if remoteModMs > 0 {
+		diffMs := info.ModTime().UnixMilli() - remoteModMs
+		if diffMs < 0 {
+			diffMs = -diffMs
+		}
+		if diffMs > 2000 {
+			return true
+		}
+	}
+	return false
 }
 
 func restoreMtime(path string, modMs int64) {

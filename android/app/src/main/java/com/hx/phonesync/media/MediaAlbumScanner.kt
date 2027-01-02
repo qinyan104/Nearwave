@@ -34,6 +34,16 @@ data class LocalAlbum(
  */
 object MediaAlbumScanner {
 
+    private const val CACHE_TTL_MS = 30_000L
+
+    @Volatile
+    private var cachedAlbums: List<LocalAlbum>? = null
+
+    @Volatile
+    private var cachedAtMs: Long = 0L
+
+    fun peekCached(): List<LocalAlbum>? = cachedAlbums
+
     private data class Acc(
         var bucketName: String,
         var photoCount: Int = 0,
@@ -87,7 +97,12 @@ object MediaAlbumScanner {
         return segments.any { it.startsWith(".") || it == "thumbnails" || it == "cache" }
     }
 
-    fun scan(context: Context): List<LocalAlbum> {
+    fun scan(context: Context, forceRefresh: Boolean = false): List<LocalAlbum> {
+        val now = System.currentTimeMillis()
+        val hit = cachedAlbums
+        if (!forceRefresh && hit != null && (now - cachedAtMs) < CACHE_TTL_MS) {
+            return hit
+        }
         val map = linkedMapOf<String, Acc>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             queryMediaStore(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, isVideo = false, map)
@@ -135,11 +150,15 @@ object MediaAlbumScanner {
             .sortedWith(
                 compareBy<LocalAlbum>({ albumPriority(it.relPath) }, { -it.totalCount }, { it.relPath.lowercase() })
             )
+            .also { result ->
+                cachedAlbums = result
+                cachedAtMs = System.currentTimeMillis()
+            }
     }
 
-    fun scanToJsonArray(context: Context): JSONArray {
+    fun scanToJsonArray(context: Context, forceRefresh: Boolean = false): JSONArray {
         val arr = JSONArray()
-        for (a in scan(context)) {
+        for (a in scan(context, forceRefresh)) {
             arr.put(a.toJson())
         }
         return arr

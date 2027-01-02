@@ -173,7 +173,7 @@ class PhoneFileServer(
                         pathOnly == "/api/v1/control/pc-hello" && method == "POST" -> handlePcHello(out, getQueryParam(query, "ip"), keepAlive)
                         pathOnly == "/api/v1/fs/list" -> handleFsList(out, relPath, keepAlive)
                         pathOnly == "/api/v1/fs/walk" -> handleFsWalk(out, relPath, keepAlive)
-                        pathOnly == "/api/v1/media/albums" -> handleMediaAlbums(out, keepAlive)
+                        pathOnly == "/api/v1/media/albums" -> handleMediaAlbums(out, getQueryParam(query, "refresh") == "1", keepAlive)
                         pathOnly == "/api/v1/fs/stat" -> handleFsStat(out, relPath, keepAlive)
                         pathOnly == "/api/v1/fs/file" && method == "GET" -> handleFsGet(out, relPath, rangeHeader, keepAlive)
                         pathOnly == "/api/v1/fs/file" && method == "PUT" -> handleFsPut(ins, out, relPath, contentLength, keepAlive)
@@ -254,8 +254,8 @@ class PhoneFileServer(
         sendJson(out, arr.toString(), keepAlive)
     }
 
-    private fun handleMediaAlbums(out: OutputStream, keepAlive: Boolean) {
-        val arr = MediaAlbumScanner.scanToJsonArray(context)
+    private fun handleMediaAlbums(out: OutputStream, forceRefresh: Boolean, keepAlive: Boolean) {
+        val arr = MediaAlbumScanner.scanToJsonArray(context, forceRefresh)
         sendJson(out, arr.toString(), keepAlive)
     }
 
@@ -286,7 +286,9 @@ class PhoneFileServer(
             val children = dir.listFiles() ?: continue
             for (f in children) {
                 val name = f.name
+                val nameLow = name.lowercase()
                 if (name.startsWith(".") || name.startsWith(".pending-") || name.startsWith(".trashed-")) continue
+                if (f.isFile && (nameLow.endsWith(".tmp") || nameLow.endsWith(".part") || nameLow.endsWith(".crdownload"))) continue
                 if (f.isDirectory) {
                     if (!name.equals("thumbnails", ignoreCase = true)) {
                         stack.addLast(f to (depth + 1))

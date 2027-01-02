@@ -82,7 +82,8 @@ func (m *Manager) RegisterHTTPRoutes(mux *http.ServeMux, prefix string, localOnl
 
 	if localOnly {
 		mux.HandleFunc(prefix+"/albums", func(w http.ResponseWriter, r *http.Request) {
-			albums, err := m.FetchPhoneAlbums(r.Context())
+			force := r.URL.Query().Get("refresh") == "1"
+			albums, err := m.FetchPhoneAlbums(r.Context(), force)
 			if err != nil {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 				return

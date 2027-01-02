@@ -8,6 +8,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -375,64 +376,69 @@ fun PhoneSyncApp(
                 }
             }
 
-            // Bottom Navigation Bar stays anchored cleanly over the main tabs
-            if (!inSubPage) {
-                Box(modifier = Modifier.align(Alignment.BottomCenter)) {
-                    if (floatingNavBar) {
-                        FloatingNavigationBar {
-                            navTabs.forEach { tab ->
-                                val selected = selectedTab == tab
-                                val (idleIcon, activeIcon) = navIcons.getValue(tab)
-                                FloatingNavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        if (!selected) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectTab(tab)
-                                        }
-                                    },
-                                    icon = if (selected) activeIcon else idleIcon,
-                                    label = tab.label
-                                )
-                            }
+            // Bottom Navigation Bar fades smoothly instead of snapping out during subpage transitions
+            AnimatedVisibility(
+                visible = !inSubPage,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                if (floatingNavBar) {
+                    FloatingNavigationBar {
+                        navTabs.forEach { tab ->
+                            val selected = selectedTab == tab
+                            val (idleIcon, activeIcon) = navIcons.getValue(tab)
+                            FloatingNavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectTab(tab)
+                                    }
+                                },
+                                icon = if (selected) activeIcon else idleIcon,
+                                label = tab.label
+                            )
                         }
-                    } else {
-                        NavigationBar {
-                            navTabs.forEach { tab ->
-                                val selected = selectedTab == tab
-                                val (idleIcon, activeIcon) = navIcons.getValue(tab)
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        if (!selected) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectTab(tab)
-                                        }
-                                    },
-                                    icon = if (selected) activeIcon else idleIcon,
-                                    label = tab.label
-                                )
-                            }
+                    }
+                } else {
+                    NavigationBar {
+                        navTabs.forEach { tab ->
+                            val selected = selectedTab == tab
+                            val (idleIcon, activeIcon) = navIcons.getValue(tab)
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectTab(tab)
+                                    }
+                                },
+                                icon = if (selected) activeIcon else idleIcon,
+                                label = tab.label
+                            )
                         }
                     }
                 }
             }
 
-            // Subpages slide in cleanly from the right like native HyperOS navigation
+            // Subpages slide in cleanly full-bleed from the right (disable default SizeTransform 0x0 clip pop)
             AnimatedContent(
                 targetState = settingsSubPage,
+                modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
-                    if (targetState != SettingsSubPage.NONE) {
+                    val transform = if (targetState != SettingsSubPage.NONE) {
                         slideInHorizontally(
-                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            animationSpec = tween(240, easing = FastOutSlowInEasing),
                             initialOffsetX = { it }
-                        ) + fadeIn(tween(140)) togetherWith fadeOut(tween(100))
+                        ) togetherWith fadeOut(tween(180))
                     } else {
-                        fadeIn(tween(100)) togetherWith slideOutHorizontally(
-                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        fadeIn(tween(140)) togetherWith slideOutHorizontally(
+                            animationSpec = tween(210, easing = FastOutSlowInEasing),
                             targetOffsetX = { it }
-                        ) + fadeOut(tween(140))
+                        )
                     }
+                    transform.using(null)
                 },
                 label = "miuix_subpage_slide"
             ) { sub ->

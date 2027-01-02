@@ -500,7 +500,7 @@
                                     Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                     VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                    <TextBlock Text="相册增量备份" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="13.5" />
+                                    <TextBlock Text="相册与文件增量备份" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="13.5" />
                                     <TextBlock
                                         x:Name="BackupSummaryText"
                                         Text="原样目录无损备份 · 断点续传防误删"

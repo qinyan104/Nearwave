@@ -108,8 +108,8 @@ fun SettingsScreen(
                                 onClick = onEditPcIp
                             )
                             ArrowPreference(
-                                title = "相册增量备份",
-                                summary = "按本机相册分类无损备份到电脑，保留原目录与断点续传",
+                                title = "相册与文件增量备份",
+                                summary = "原样目录无损备份相册、音乐与文档，支持断点续传",
                                 onClick = onOpenBackup
                             )
                             ArrowPreference(
