@@ -107,6 +107,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _toastTimer;
     private readonly DispatcherTimer _searchTimer;
+    private readonly DispatcherTimer _pairCountdownTimer;
 
     private IntPtr _hwnd;
     private AppWindow _appWindow = null!;
@@ -120,6 +121,7 @@ public sealed partial class MainWindow : Window
     private string _filterSource = "all";
     private string _lastListSig = "";
     private string _lastPairUri = "";
+    private long _pairExpiresAtMs;
     private string _lastDevicesSig = "";
     private byte[]? _peerWallpaperBytes;
     private int _peerWallpaperVer;
@@ -218,6 +220,9 @@ public sealed partial class MainWindow : Window
             _searchTimer.Stop();
             await RefreshListAsync();
         };
+
+        _pairCountdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _pairCountdownTimer.Tick += (_, _) => UpdatePairCountdownUi();
     }
 
     public void InitializeHidden()
@@ -238,6 +243,7 @@ public sealed partial class MainWindow : Window
             _pollTimer.Stop();
             _toastTimer.Stop();
             _searchTimer.Stop();
+            _pairCountdownTimer.Stop();
             TrayIcon.Dispose();
         }
         catch { }
@@ -335,6 +341,7 @@ public sealed partial class MainWindow : Window
     {
         if (!_isVisible) return;
         _isVisible = false;
+        _pairCountdownTimer.Stop();
         PlayCloseAnimation(() => _appWindow.Hide());
     }
 
@@ -467,7 +474,8 @@ public sealed partial class MainWindow : Window
                     ? $"咫尺 · 已连接 ({FriendlyDeviceName(s.PeerName, "手机")})"
                     : "咫尺 · 等待手机连接";
 
-            PairCodeText.Text = string.IsNullOrWhiteSpace(s.PairCode) ? "------" : s.PairCode;
+            PairCodeText.Text = FormatPairCode(s.PairCode);
+            _pairExpiresAtMs = s.PairExpiresAt;
             PairIpText.Text = string.IsNullOrWhiteSpace(s.PairIP) ? "IP: -" : $"IP: {s.PairIP}";
             _fullFingerprint = s.Fingerprint ?? "";
             FingerprintText.Text = string.IsNullOrWhiteSpace(_fullFingerprint) ? "-" : _fullFingerprint;
@@ -479,6 +487,15 @@ public sealed partial class MainWindow : Window
             ShowPairBtn.Visibility = s.PeerConnected ? Visibility.Visible : Visibility.Collapsed;
             ShowPairBtnText.Text = _showPairWhenConnected ? "收起配对码" : "绑定新设备";
             ShowPairBtnIcon.Glyph = _showPairWhenConnected ? "\uE70E" : "\uE710";
+            UpdatePairCountdownUi();
+            if (_isVisible && _isSettings && showPair && _pairExpiresAtMs > NowMs())
+            {
+                if (!_pairCountdownTimer.IsEnabled) _pairCountdownTimer.Start();
+            }
+            else
+            {
+                _pairCountdownTimer.Stop();
+            }
             if (showPair && !string.IsNullOrWhiteSpace(s.PairURI) && s.PairURI != _lastPairUri)
             {
                 _lastPairUri = s.PairURI;
@@ -1115,12 +1132,52 @@ public sealed partial class MainWindow : Window
             _lastDevicesSig = "";
             _ = RefreshDevicesAsync();
             _ = RefreshPeerWallpaperAsync();
+            _ = RefreshStatusAsync();
         }
+        else
+        {
+            _pairCountdownTimer.Stop();
+        }
+    }
+
+    private static string FormatPairCode(string? code)
+    {
+        var c = (code ?? "").Trim();
+        if (c.Length == 6) return $"{c[..3]} {c[3..]}";
+        return string.IsNullOrEmpty(c) ? "--- ---" : c;
+    }
+
+    private void UpdatePairCountdownUi()
+    {
+        var remainMs = _pairExpiresAtMs - NowMs();
+        if (_pairExpiresAtMs <= 0 || remainMs <= 0)
+        {
+            PairCountdownText.Text = "配对码已过期 · 点击右上角刷新";
+            PairCountdownText.Foreground = GetThemeBrush("SystemFillColorCautionBrush");
+            PairQrBorder.Opacity = 0.28;
+            PairCodeText.Text = "--- ---";
+            _pairCountdownTimer.Stop();
+            return;
+        }
+        var totalSec = (int)Math.Ceiling(remainMs / 1000.0);
+        var min = totalSec / 60;
+        var sec = totalSec % 60;
+        PairCountdownText.Text = $"手机扫码免输 IP · 剩余 {min:D2}:{sec:D2}";
+        PairCountdownText.Foreground = totalSec <= 30
+            ? GetThemeBrush("SystemFillColorCautionBrush")
+            : GetThemeBrush("TextFillColorSecondaryBrush");
+        PairQrBorder.Opacity = 1.0;
     }
 
     private async void ShowPairBtn_Click(object sender, RoutedEventArgs e)
     {
         _showPairWhenConnected = !_showPairWhenConnected;
+        // Auto-refresh an expired pairing code when user opens the pair section
+        if (_showPairWhenConnected && (_pairExpiresAtMs <= NowMs() || string.IsNullOrWhiteSpace(_lastPairUri)))
+        {
+            _lastPairUri = "";
+            try { await _http.PostAsync("/api/pair/refresh", null); } catch { }
+        }
         await RefreshStatusAsync();
     }
 
@@ -1401,6 +1458,7 @@ public sealed partial class MainWindow : Window
         [JsonPropertyName("deviceId")] public string DeviceID { get; set; } = "";
         [JsonPropertyName("fingerprint")] public string Fingerprint { get; set; } = "";
         [JsonPropertyName("pairCode")] public string PairCode { get; set; } = "";
+        [JsonPropertyName("pairExpiresAt")] public long PairExpiresAt { get; set; }
         [JsonPropertyName("pairIP")] public string PairIP { get; set; } = "";
         [JsonPropertyName("pairURI")] public string PairURI { get; set; } = "";
         [JsonPropertyName("mountDrive")] public string MountDrive { get; set; } = "Z:";

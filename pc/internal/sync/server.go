@@ -269,12 +269,18 @@ func (s *Server) DisconnectDevice(deviceID string) error {
 
 // PairingCode returns the current pairing code (or empty if expired).
 func (s *Server) PairingCode() string {
+	code, _ := s.PairingInfo()
+	return code
+}
+
+// PairingInfo returns the current active pairing code and its Unix expiry timestamp in milliseconds.
+func (s *Server) PairingInfo() (string, int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pairCode == "" || time.Now().After(s.pairExpires) {
-		return ""
+		return "", 0
 	}
-	return s.pairCode
+	return s.pairCode, s.pairExpires.UnixMilli()
 }
 
 // ActivePeer returns the IP and pinned certificate PEM of the currently connected peer.

@@ -68,6 +68,7 @@ type StatusResponse struct {
 	DeviceName    string `json:"deviceName"`
 	Fingerprint   string `json:"fingerprint"`
 	PairCode      string `json:"pairCode"`
+	PairExpiresAt int64  `json:"pairExpiresAt"`
 	PairIP        string `json:"pairIP"`
 	PairURI       string `json:"pairURI"`
 	MountDrive    string `json:"mountDrive"`
@@ -156,7 +157,7 @@ func NewLocalHandler(
 		if mode == "none" {
 			mode = "挂载中"
 		}
-		pairCode := srv.PairingCode()
+		pairCode, pairExpiresAt := srv.PairingInfo()
 		pairIP := ""
 		if ips := LocalPrivateIPv4s(); len(ips) > 0 {
 			pairIP = ips[0]
@@ -167,6 +168,7 @@ func NewLocalHandler(
 			DeviceName:    deviceName,
 			Fingerprint:   id.Fingerprint,
 			PairCode:      pairCode,
+			PairExpiresAt: pairExpiresAt,
 			PairIP:        pairIP,
 			PairURI:       pairURI,
 			MountDrive:    cfg.MountDrive,
@@ -375,12 +377,14 @@ func NewLocalHandler(
 		if ips := LocalPrivateIPv4s(); len(ips) > 0 {
 			pairIP = ips[0]
 		}
+		_, expiresAt := srv.PairingInfo()
 		pairURI := BuildPairURI(pairIP, DefaultPairPort, code, id.Fingerprint)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":       true,
-			"pairCode": code,
-			"pairIP":   pairIP,
-			"pairURI":  pairURI,
+			"ok":            true,
+			"pairCode":      code,
+			"pairExpiresAt": expiresAt,
+			"pairIP":        pairIP,
+			"pairURI":       pairURI,
 		})
 	})
 
