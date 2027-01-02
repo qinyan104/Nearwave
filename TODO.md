@@ -25,6 +25,8 @@
 - [x] Release signing configured (keystore generated locally, 4 GitHub Secrets set, `assembleRelease` verified signed)
 - [x] Connection lifecycle log (`Conn` tag) + in-app 连接记录 dialog in Settings
 - [x] Zero-root clipboard detection hardened: 4 app-agnostic triggers (click / Toast / copy-menu dismissal / post-selection), generic Toast rule instead of a vendor word list, unlock + app-open catch-up, SHA-256 silent-read dedup; verified on WeChat / QQ / MIUI SMS
+- [x] 360° interactive 3D phone showcase in WinUI 3 device card (120 pre-rendered PBR frames, zero-WebView2 lazy load, live peer wallpaper UV compositing)
+- [x] True streaming `Z:\` upload pipeline (`rclone --webdav-vendor rclone --vfs-cache-mode off`, 6-stream 4 MB parallel chunked upload, atomic `.nearwave.part` commit + Android MediaScanner refresh, `SynchronousQueue` thread-pool starvation & idle-timeout hardening)
 
 ## Next
 - [ ] Real-world daily dogfooding on HyperOS + Windows 11 (collect real friction & bugs before adding new features)

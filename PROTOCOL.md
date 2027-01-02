@@ -9,8 +9,8 @@
 | 项 | 值 | 说明 |
 | :--- | :--- | :--- |
 | 控制/同步端口（PC） | `48190` | mTLS 1.3：WebSocket 剪贴板/控制通道、远程剪贴板/磁盘/壁纸/续传 API |
-| 文件/控制端口（Android） | `48191` | mTLS 1.3：手机存储 API（256KB Range 流式读写）、热点 `pc-hello` 握手入口；主动断开时停止监听 |
-| PC 本地 WebDAV 端口 | `48192` | 仅监听 `127.0.0.1`，供 WinFsp + rclone 挂载 `Z:`（2s 拨号超时防离线卡死） |
+| 文件/控制端口（Android） | `48191` | mTLS 1.3：手机存储 API（`512KB` Range 流式读取 + 并发分片写入 / 原子提交 + 相册扫描）、热点 `pc-hello` 握手入口；主动断开时停止监听 |
+| PC 本地 WebDAV 端口 | `48192` | 仅监听 `127.0.0.1`，供 WinFsp + rclone（`--webdav-vendor rclone --vfs-cache-mode off` 真流式直传）挂载 `Z:`（2s 拨号超时防离线卡死） |
 | 首次配对端口（PC） | `48193` | TLS 1.3：`POST /api/v1/pair`（6 位一次性配对码） |
 | 局域网发现端口（UDP） | `48194` | 按需静默单播发现（PC 仅向已配对设备 ID 应答） |
 | PC 本地管理 API | `127.0.0.1:48195` | 供 `pc-winui` 托盘面板订阅 SSE、读写状态/二维码/设备管理/审计日志与退出；启动失败立即快速报错 |
@@ -87,7 +87,7 @@ nearwave://pair?ip=<pc_ipv4>&port=48193&code=<6位数字>&fp=<pc指纹前16位he
 - `POST /api/v1/clipboard/pin?id=...` — 置顶 / 取消置顶剪贴板条目
 - `DELETE /api/v1/clipboard/delete?id=...` — 从剪贴板历史记录移除条目
 - `GET /api/v1/wallpaper` — 拉取 PC 桌面壁纸缩略图（供 Android Hero 卡片毛玻璃背景）
-- `PUT /api/v1/wallpaper` — 上传手机壁纸缩略图（供 PC WinUI 设备卡片背景）
+- `PUT /api/v1/wallpaper` — 上传手机壁纸缩略图（供 PC WinUI 3D 手机模型屏幕 UV 实时合成）
 - `GET /api/v1/fs/drives` — 列出电脑盘符（自动跳过 `Z:`）
 - `GET /api/v1/fs/list?path=...` — 目录列表（过滤 `.` / `$` 前缀与 Windows 系统文件）
 - `GET /api/v1/fs/file?path=...` — HTTP Range 下载（`http.ServeContent`，支持 `206 Partial Content`）
@@ -101,10 +101,15 @@ nearwave://pair?ip=<pc_ipv4>&port=48193&code=<6位数字>&fp=<pc指纹前16位he
 - **敏感路径保护**：禁止远端读写 Nearwave/PhoneSync 目录下的 `key.pem`、`cert.pem`、`config.json`、`*.db` / `*.db-wal` / `*.db-shm`（固定 `403 Forbidden`）。
 
 ### 4.2 电脑 → 手机（Android `48191`, mTLS 1.3）
-- 线程池为有界 `ThreadPoolExecutor(4, 24, 30s, queue=128, CallerRunsPolicy)`，避免并发缩略图压垮内存。
+- 独立 `PhoneFileServer-Accept` 守护线程接收连接，工作池采用 `ThreadPoolExecutor(8, 64, 30s, SynchronousQueue, AbortPolicy)`，彻底避免高并发 Keep-Alive 连接在有界队列中引发线程饥饿；Socket 启用 `tcpNoDelay`、`2 MB` 收发缓冲，空闲等请求头 `15s` 自动回收、活跃传输放宽至 `60s`。
 - `resolveSafeFile()` 严格限制 `canonicalFile` 位于 `/sdcard` 内，阻止路径穿越。
 - `POST /api/v1/control/pc-hello?ip=<pc_ip>` — 热点自动发现握手（尊重 `manual_disconnect`）
-- `GET /api/v1/fs/list?path=...` / `stat` / `file`（`256KB` 缓冲 HTTP Range 流式下载）/ `PUT file` / `POST mkdir`
+- `GET /api/v1/fs/list?path=...` / `stat` / `file`（`512KB` 缓冲 HTTP Range 流式下载，PC 端大文件启用 8 路 4 MB 并发预取）
+- `PUT /api/v1/fs/file?path=...` — 小文件（`< 4 MB`）1-RTT 写入 `.nearwave.part.*` 后原子重命名落盘并触发 `MediaScannerConnection.scanFile()`
+- `PUT /api/v1/fs/chunk?path=...&offset=<n>` — 大文件（`>= 4 MB`）6 路 4 MB 并发分片无锁 `FileChannel.write(bb, pos)` 流式写入 `.nearwave.part.*`（严格背压，内存封顶 ~24 MB）
+- `POST /api/v1/fs/commit?path=...&size=<total>` — 截断至精确大小、原子重命名落盘并触发相册媒体扫描
+- `DELETE /api/v1/fs/part?path=...` — 上传取消或异常时清理残余 `.nearwave.part.*` 临时文件
+- `POST /api/v1/fs/mkdir?path=...` — 创建目录
 - `DELETE /api/v1/fs/file?path=...` — **禁用，固定返回 `403 Forbidden`**
 
 ---

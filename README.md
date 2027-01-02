@@ -43,7 +43,7 @@
 大多数局域网互传工具只解决了「发一个文件」或「发一段文字」，而 **Nearwave（咫尺）** 把 Windows 11 和 Android 往「像同一台设备」的方向做深：
 
 1. **真·原生 `Z:\` 虚拟盘，不只是「上传 / 下载」**
-   - 通过 WinFsp + rclone 将手机存储直接挂载为 Windows 原生 `Z:\手机存储`（无线局域网实测约 **70 MB/s**）；`Z:\最近拍摄`、`Z:\常用文件` 为本机混合缓存目录。
+   - 通过 WinFsp + rclone（`PutStream` 真流式直传）将手机存储直接挂载为 Windows 原生 `Z:\手机存储`：下载采用 **8 路 4 MB Range 并发预取**，上传采用 **6 路 4 MB 并发分片直传 + 原子落盘 + 手机相册自动扫描**，告别本地假进度条与内存暴涨，无线局域网双向实测约 **60~70 MB/s**；`Z:\最近拍摄`、`Z:\常用文件` 为本机混合缓存目录。
    - 直接在资源管理器里拖拽、看图、剪视频，不用在浏览器和下载目录之间反复倒腾。
 2. **为剪贴板重度用户设计（不止同步纯文本）**
    - 同时支持文本、文件路径引用（`CF_HDROP`，零内存拷贝）以及截图/浏览器复制图片（`CF_DIB` 无损转 PNG 落盘）。
@@ -55,7 +55,7 @@
    - 不是“局域网里谁都能连”的裸奔工具：强制 **`mTLS 1.3` 双向证书认证** + 6 位一次性配对码（5 分钟有效）+ **双端禁用远端文件删除（`DELETE` 固定返回 `403 Forbidden`）**，从协议层杜绝误删和未授权访问。
    - 自动跳过 `Z:\` 递归挂载，过滤隐藏目录与系统文件。
 5. **双端原生质感，告别“跨平台凑合感”**
-   - Windows 端采用原生 **WinUI 3** 托盘面板（`DesktopAcrylicBackdrop` 亚克力背景、`SHGetFileInfoW` 原生文件图标、`DecodePixelHeight` 等比省内存预览）。
+   - Windows 端采用原生 **WinUI 3** 托盘面板（`DesktopAcrylicBackdrop` 亚克力背景、`SHGetFileInfoW` 原生文件图标、`DecodePixelHeight` 等比省内存预览），设备卡片内置 **360° 可拖拽 3D 手机模型**（离线 PBR 渲染 120 帧 + 屏幕 UV 通道动态贴合手机当前真实壁纸，零 WebView2 负担、静止 CPU 0%）。
    - Android 端采用 **MIUIX `0.9.5`**（`GlassTopAppBar` 渐进毛玻璃、`ThemeController` + Monet 动态取色、可选悬浮底栏）。
 6. **坦诚边界**：当前专注于打磨 **Windows 11 + Android** 深度协同。如果你需要 macOS / iOS / Linux 跨平台互传，推荐搭配使用 LocalSend 或 KDE Connect。
 

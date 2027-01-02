@@ -42,11 +42,11 @@
 
 Most LAN transfer tools stop at "send a file" or "send a snippet." **Nearwave** focuses deeply on making Windows 11 and Android feel like one cohesive workspace:
 
-1. **Native `Z:\` Virtual Drive, not just upload/download** — Mounts phone storage directly into Windows Explorer via WinFsp + rclone (~**70 MB/s** sustained on local Wi-Fi), alongside hybrid cache folders (`Z:\最近拍摄`, `Z:\常用文件`).
+1. **Native `Z:\` Virtual Drive, not just upload/download** — Mounts phone storage directly into Windows Explorer via WinFsp + rclone streaming (`PutStream` with no fake SSD-cache progress): 8-stream 4 MB Range prefetch for downloads and 6-stream 4 MB parallel chunked uploads with atomic commit & Android MediaScanner refresh (~**60–70 MB/s** bidirectional on local Wi-Fi), alongside hybrid cache folders (`Z:\最近拍摄`, `Z:\常用文件`).
 2. **Power-user Clipboard Sync** — Handles text, file references (`CF_HDROP`, zero RAM copy), and raw screenshots / browser-copied images (`CF_DIB` → lossless PNG) with SQLite history, SHA-256 dedup, search, pinning, offline file indicators, LRU pruning (200 MB / 30d), and a `3000 ms` loop guard.
 3. **Android 17+ Clipboard Sync without Root** — No root, no Shizuku, no custom keyboard. An Accessibility service detects the copy action (tap / Toast / copy-menu dismissal / post-selection interaction) and a 0.05 s transparent Activity takes focus just long enough to read the clipboard legally. Missed copies are caught up on unlock or when the app opens. Widgets, Quick Settings tile and Share Sheet stay as a 100% reliable manual fallback.
 4. **Zero-Cloud & Least-Privilege Security** — Enforces **`mTLS 1.3` mutual certificate auth** with a 6-digit pairing code (5-min TTL) and **disables remote file deletion (`DELETE` → `403 Forbidden`)** on both ends to prevent accidental data loss.
-5. **Native Look & Feel** — WinUI 3 acrylic tray popover on Windows (`SHGetFileInfoW` icons + aspect-preserving previews) and MIUIX `0.9.5` on Android (`GlassTopAppBar`, Monet dynamic color, optional floating navigation bar).
+5. **Native Look & Feel** — WinUI 3 acrylic tray popover on Windows (`SHGetFileInfoW` icons, aspect-preserving previews, and a zero-WebView2 120-frame 360° interactive 3D phone model with live peer wallpaper UV compositing) and MIUIX `0.9.5` on Android (`GlassTopAppBar`, Monet dynamic color, optional floating navigation bar).
 6. **Honest Scope** — Purpose-built for **Windows 11 + Android**. If you need macOS / iOS / Linux support, pair with LocalSend or KDE Connect.
 
 ## Comparison
