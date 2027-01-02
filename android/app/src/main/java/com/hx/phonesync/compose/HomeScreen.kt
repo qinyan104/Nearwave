@@ -36,8 +36,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,15 +75,16 @@ import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Scan
 import top.yukonga.miuix.kmp.icon.symbol.Send
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
 fun HomeScreen(
@@ -119,6 +122,7 @@ fun HomeScreen(
     val paired = effectiveIp.isNotEmpty() && connState.phase != ConnectionPhase.UNPAIRED
     val online = connState.isOnline
     var showDeviceActions by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
     val onlineColor = NearwavePalette.online(isDark)
     val warningColor = NearwavePalette.warning(isDark)
@@ -173,7 +177,10 @@ fun HomeScreen(
                         onReconnect = onReconnect,
                         onScanQr = onScanQr,
                         onOpenPairDialog = onOpenPairDialog,
-                        onMoreClick = { showDeviceActions = true }
+                        onMoreClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showDeviceActions = true
+                        }
                     )
                 }
 
@@ -285,11 +292,11 @@ fun HomeScreen(
         }
     }
 
-    // Device actions sheet/dialog (keeps dangerous "Unpair" safely tucked away from Hero card)
-    OverlayDialog(
+    // Device actions dialog (WindowDialog renders cleanly above bottom nav & handles system Back)
+    WindowDialog(
         show = showDeviceActions,
         title = pcName.ifBlank { effectiveIp.ifBlank { "设备管理" } },
-        summary = if (effectiveIp.isNotEmpty()) "IP：$effectiveIp" else null,
+        summary = if (effectiveIp.isNotEmpty()) "已配对电脑 · $effectiveIp" else null,
         onDismissRequest = { showDeviceActions = false }
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -528,15 +535,16 @@ private fun HyperConnectHeroCard(
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                             .clickable(onClick = onMoreClick),
                         contentAlignment = Alignment.Center
                     ) {
                         Symbol(
                             symbol = MiuixIcons.Symbol.More,
-                            contentDescription = "设备选项",
+                            contentDescription = "设备管理",
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
@@ -729,10 +737,16 @@ private fun QuickHubTile(
     modifier: Modifier = Modifier
 ) {
     val colors = MiuixTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     Card(
         modifier = modifier,
         cornerRadius = 20.dp,
-        onClick = onClick
+        pressFeedbackType = PressFeedbackType.Sink,
+        showIndication = true,
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        }
     ) {
         Column(
             modifier = Modifier

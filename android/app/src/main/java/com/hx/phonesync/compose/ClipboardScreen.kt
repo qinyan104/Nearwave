@@ -2,13 +2,18 @@ package com.hx.phonesync.compose
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,7 +64,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -76,13 +81,13 @@ import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.WifiOff
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import top.yukonga.miuix.kmp.window.WindowDialog
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,7 +123,20 @@ fun ClipboardScreen(
     val showActionDialog = remember { mutableStateOf(false) }
     var selectedItem by remember { mutableStateOf<RemoteClipboardEntry?>(null) }
     val ptrState = rememberPullToRefreshState()
-    val filterTabs = listOf("all" to "全部", "phone" to "手机", "pc" to "电脑")
+    val filterTabs = remember { listOf("all" to "全部", "phone" to "手机", "pc" to "电脑") }
+    // Immediate local filtering prevents jarring stale-list flash while async PC query returns
+    val displayedItems = remember(items, filter, query) {
+        val q = query.trim().lowercase(Locale.getDefault())
+        items.filter { entry ->
+            val matchFilter = when (filter) {
+                "phone" -> entry.isPhone
+                "pc" -> !entry.isPhone
+                else -> true
+            }
+            val matchQuery = q.isEmpty() || entry.text.lowercase(Locale.getDefault()).contains(q)
+            matchFilter && matchQuery
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -195,13 +213,13 @@ fun ClipboardScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            TabRow(
-                                tabs = filterTabs.map { it.second },
-                                selectedTabIndex = filterTabs.indexOfFirst { it.first == filter }.coerceAtLeast(0),
-                                onTabSelected = { idx -> onFilterChange(filterTabs[idx].first) }
+                            SegmentedFilterBar(
+                                labels = filterTabs.map { it.second },
+                                selectedIndex = filterTabs.indexOfFirst { it.first == filter }.coerceAtLeast(0),
+                                onSelect = { idx -> onFilterChange(filterTabs[idx].first) }
                             )
 
-                            if (items.isEmpty()) {
+                            if (displayedItems.isEmpty()) {
                                 Card(modifier = Modifier.fillMaxWidth()) {
                                     when {
                                         !online && filter == "pc" -> EmptyStateBlock(
@@ -224,7 +242,7 @@ fun ClipboardScreen(
                             } else {
                                 Card(modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
-                                        items.forEachIndexed { idx, entry ->
+                                        displayedItems.forEachIndexed { idx, entry ->
                                             val isImage = entry.mime.startsWith("image/", ignoreCase = true)
                                             val isFile = entry.mime.equals("file/ref", ignoreCase = true)
                                             val tagColor = if (entry.isPhone) NearwavePalette.phoneTag(isDark) else NearwavePalette.pcTag(isDark)
@@ -410,7 +428,7 @@ fun ClipboardScreen(
                                                     }
                                                 }
                                             }
-                                            if (idx < items.lastIndex) {
+                                            if (idx < displayedItems.lastIndex) {
                                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                             }
                                         }
@@ -429,7 +447,7 @@ fun ClipboardScreen(
     selectedItem?.let { entry ->
         val isImage = entry.mime.startsWith("image/", ignoreCase = true)
         val isFile = entry.mime.equals("file/ref", ignoreCase = true)
-        OverlayDialog(
+        WindowDialog(
             show = showActionDialog.value,
             title = entry.text.take(30),
             onDismissRequest = { showActionDialog.value = false }
@@ -507,4 +525,68 @@ internal fun formatClipRelativeTime(ms: Long): String {
     if (diff < 60_000L) return "刚刚"
     if (diff < 3_600_000L) return "${diff / 60_000L} 分钟前"
     return SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(ms))
+}
+
+/**
+ * Crisp HyperOS-style segmented filter pill: exact equal widths on frame 1 (zero LazyRow jump)
+ * with a non-bouncy spring-gliding selection capsule.
+ */
+@Composable
+private fun SegmentedFilterBar(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    val colors = MiuixTheme.colorScheme
+    val count = labels.size.coerceAtLeast(1)
+    val safeIndex = selectedIndex.coerceIn(0, count - 1)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .squircleClip(12.dp)
+            .background(colors.surfaceVariant)
+            .padding(3.dp)
+    ) {
+        val segmentWidth = maxWidth / count
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * safeIndex,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "segment_slide"
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .squircleClip(9.dp)
+                .background(colors.surfaceContainer)
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            labels.forEachIndexed { idx, label ->
+                val selected = idx == safeIndex
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onSelect(idx) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) colors.onSurface else colors.onSurfaceVariantSummary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
 }

@@ -79,6 +79,7 @@ fun AboutScreen(
     ) { innerPadding ->
         Box(
             modifier = (if (backdrop != null) Modifier.fillMaxSize().layerBackdrop(backdrop) else Modifier.fillMaxSize())
+                .background(colors.surface)
                 .background(topGlow)
         ) {
             LazyColumn(

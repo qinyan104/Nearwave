@@ -712,11 +712,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun batchSync() {
+        val pending = runCatching { clipStore.pendingCount() }.getOrDefault(0)
+        if (pending == 0) {
+            toast("离线剪贴板已全部同步")
+            return
+        }
+        if (!isOnlineNow) {
+            toast("有 $pending 条离线缓存，连上电脑后会自动补推")
+            return
+        }
         val intent = Intent(this, PhoneSyncService::class.java).apply {
             action = PhoneSyncService.ACTION_SYNC_BATCH
         }
         ContextCompat.startForegroundService(this, intent)
-        toast(if (isOnlineNow) "已发起批量推送（SHA-256 自动去重）" else "当前未连接电脑，已保留本地缓存")
+        toast("正在补推 $pending 条离线剪贴板...")
     }
 
     private fun pushCurrentClipboard() {
