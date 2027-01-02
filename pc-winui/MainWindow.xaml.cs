@@ -114,6 +114,7 @@ public sealed partial class MainWindow : Window
     private bool _isSettings;
     private bool _showPairWhenConnected;
     private bool _showFingerprintDetails;
+    private bool _showAuditLogs;
     private string _fullFingerprint = "";
     private bool _suppressToggles;
     private string _filterSource = "all";
@@ -502,6 +503,7 @@ public sealed partial class MainWindow : Window
             {
                 await RefreshDevicesAsync();
                 _ = RefreshPeerWallpaperAsync();
+                if (_showAuditLogs) await RefreshAuditLogsAsync();
             }
         }
         catch { }
@@ -644,104 +646,83 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    private FrameworkElement CreateDeviceVisual(string? platform, bool connected)
+    private async void ToggleAuditBtn_Click(object sender, RoutedEventArgs e)
     {
-        var p = (platform ?? "").Trim().ToLowerInvariant();
-        if (p.Contains("android") || p.Contains("ios") || p.Contains("phone") || p.Contains("mobile"))
+        _showAuditLogs = !_showAuditLogs;
+        AuditLogsPanel.Visibility = _showAuditLogs ? Visibility.Visible : Visibility.Collapsed;
+        ToggleAuditBtn.Content = _showAuditLogs ? "收起" : "查看";
+        if (_showAuditLogs)
         {
-            var outer = new Border
-            {
-                Width = 27,
-                Height = 51,
-                CornerRadius = new CornerRadius(5),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x18, 0x1A, 0x1F)),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
-                BorderThickness = new Thickness(0.75),
-                Padding = new Thickness(1.5),
-                Opacity = connected ? 1.0 : 0.72,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            var screen = new Grid();
-            var screenClip = new Border
-            {
-                CornerRadius = new CornerRadius(3.5),
-                Background = new LinearGradientBrush
-                {
-                    StartPoint = new Windows.Foundation.Point(0, 0),
-                    EndPoint = new Windows.Foundation.Point(1, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xD9, 0xEE, 0xFF), Offset = 0 },
-                        new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xF3, 0xF6, 0xFB), Offset = 0.5 },
-                        new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0xE7, 0xE2, 0xFB), Offset = 1 }
-                    }
-                }
-            };
-
-            if (_peerWallpaperBytes is { Length: > 0 })
-            {
-                var wpImg = new Image
-                {
-                    Stretch = Stretch.UniformToFill,
-                    Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(
-                        new Uri($"{App.ApiBase}/api/wallpaper/peer?v={_peerWallpaperVer}"))
-                };
-                screenClip.Child = wpImg;
-            }
-
-            screen.Children.Add(screenClip);
-            screen.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
-            {
-                Width = 2.5,
-                Height = 2.5,
-                Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x16, 0x18, 0x1C)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 2, 0, 0)
-            });
-
-            outer.Child = screen;
-            return outer;
+            await RefreshAuditLogsAsync();
         }
-
-        if (!p.Contains("ipad") && !p.Contains("tablet") && !p.Contains("pad"))
-        {
-            var path = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "device_laptop.png");
-            if (System.IO.File.Exists(path))
-            {
-                return new Image
-                {
-                    Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path)),
-                    Width = 42,
-                    Height = 42,
-                    Stretch = Stretch.Uniform,
-                    Opacity = connected ? 1.0 : 0.72,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-            }
-        }
-
-        return new Border
-        {
-            Width = 38,
-            Height = 38,
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon
-            {
-                Glyph = DeviceGlyph(platform),
-                FontSize = 16,
-                Foreground = GetThemeBrush(connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            }
-        };
     }
+
+    private async Task RefreshAuditLogsAsync()
+    {
+        try
+        {
+            var logs = await _http.GetFromJsonAsync<List<AuditLogDto>>("/api/audit?limit=25") ?? [];
+            AuditLogsPanel.Children.Clear();
+            if (logs.Count == 0)
+            {
+                AuditLogsPanel.Children.Add(new TextBlock
+                {
+                    Text = "暂无安全与连接记录",
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
+                });
+                return;
+            }
+            foreach (var item in logs)
+            {
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var title = FormatAuditTitle(item.EventType, item.Detail);
+                var left = new TextBlock
+                {
+                    Text = title,
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = item.EventType is "mtls_reject" or "pair_lockout" or "device_revoke"
+                        ? GetThemeBrush("SystemFillColorCautionBrush")
+                        : GetThemeBrush("TextFillColorPrimaryBrush"),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                var right = new TextBlock
+                {
+                    Text = FormatTime(item.CreatedAt),
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = GetThemeBrush("TextFillColorSecondaryBrush")
+                };
+                Grid.SetColumn(left, 0);
+                Grid.SetColumn(right, 1);
+                row.Children.Add(left);
+                row.Children.Add(right);
+                if (!string.IsNullOrWhiteSpace(item.Detail))
+                {
+                    ToolTipService.SetToolTip(row, $"{item.EventType}: {item.Detail}");
+                }
+                AuditLogsPanel.Children.Add(row);
+            }
+        }
+        catch { }
+    }
+
+    private static string FormatAuditTitle(string eventType, string detail) => eventType switch
+    {
+        "ws_connect" => "手机已建立 mTLS 连接",
+        "ws_disconnect" => detail.Contains("manual", StringComparison.OrdinalIgnoreCase) ? "电脑端主动断开" : "手机连接已断开",
+        "pair_ok" => $"配对成功 ({detail.Replace("paired ", "")})",
+        "pair_reject" => "配对码校验失败",
+        "pair_lockout" => "连续输错 5 次，配对码已锁定",
+        "mtls_reject" => "已拦截未授权证书访问",
+        "device_revoke" => "已吊销设备信任",
+        "clipboard_batch" => "收到手机批量剪贴板同步",
+        "photo_pull" => "自动拉取新拍摄照片",
+        "init" => "初始化本机 mTLS 证书",
+        _ => string.IsNullOrWhiteSpace(detail) ? eventType : $"{eventType}: {detail}"
+    };
 
     private Border CreateRoundedDeviceBadge(string? platform, bool connected)
     {
@@ -1239,5 +1220,14 @@ public sealed partial class MainWindow : Window
         [JsonPropertyName("available")] public bool Available { get; set; } = true;
         [JsonPropertyName("pinned")] public bool Pinned { get; set; }
         [JsonPropertyName("updatedAt")] public long UpdatedAt { get; set; }
+    }
+
+    private sealed class AuditLogDto
+    {
+        [JsonPropertyName("id")] public long ID { get; set; }
+        [JsonPropertyName("eventType")] public string EventType { get; set; } = "";
+        [JsonPropertyName("deviceId")] public string DeviceID { get; set; } = "";
+        [JsonPropertyName("detail")] public string Detail { get; set; } = "";
+        [JsonPropertyName("createdAt")] public long CreatedAt { get; set; }
     }
 }

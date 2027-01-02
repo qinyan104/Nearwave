@@ -56,6 +56,8 @@ public partial class App : Application
     private void EnsureBackendRunning()
     {
         if (IsBackendAlive()) return;
+        Thread.Sleep(250);
+        if (IsBackendAlive()) return;
 
         var exeDir = AppContext.BaseDirectory;
         string[] candidates =
@@ -77,6 +79,11 @@ public partial class App : Application
                 UseShellExecute = false,
                 CreateNoWindow = true,
             });
+            for (int i = 0; i < 10; i++)
+            {
+                Thread.Sleep(150);
+                if (IsBackendAlive()) break;
+            }
         }
         catch { }
     }
@@ -85,7 +92,7 @@ public partial class App : Application
     {
         try
         {
-            using var cli = new HttpClient { Timeout = TimeSpan.FromMilliseconds(350) };
+            using var cli = new HttpClient { Timeout = TimeSpan.FromMilliseconds(600) };
             var resp = cli.GetAsync($"{ApiBase}/api/status").GetAwaiter().GetResult();
             return resp.IsSuccessStatusCode;
         }

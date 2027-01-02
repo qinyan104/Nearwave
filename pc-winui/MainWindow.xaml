@@ -484,6 +484,30 @@
                                         Click="CopyFingerprint_Click" />
                                 </StackPanel>
                             </StackPanel>
+
+                            <Border Height="1" Background="#16FFFFFF" Margin="0,2" />
+                            <StackPanel Spacing="6">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Text="安全与连接日志"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        VerticalAlignment="Center" />
+                                    <Button
+                                        x:Name="ToggleAuditBtn"
+                                        Grid.Column="1"
+                                        Content="查看"
+                                        Padding="8,2"
+                                        FontSize="11"
+                                        Click="ToggleAuditBtn_Click" />
+                                </Grid>
+                                <StackPanel x:Name="AuditLogsPanel" Spacing="5" Visibility="Collapsed" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
